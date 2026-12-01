@@ -31,6 +31,7 @@ export TAKO_BASE_URL="https://tako.shiroha.tech"
 | `grok-imagine-image-quality` | `/v1/images/generations` | `/v1/images/edits`，JSON `images[].image_url` | 请求 `response_format=b64_json` |
 | `wan2.7-image` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传参考图 | `data[].url` 或 `data[].b64_json` |
 | `wan2.7-image-pro` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传参考图 | `data[].url` 或 `data[].b64_json` |
+| `nano-banana-2.1`（Google Flow） | `/v1/images/generations`（或原生 `/v1/flow/images/generations`） | `/v1/images/edits`，JSON `image`/`images`/`refs` 或 multipart `image`/`refs`（最多 5 张参考图） | `data[].b64_json`（支持 `aspect_ratio`、`upscale`: `1k`/`2k`/`4k`、`thinking`: `low`/`medium`/`high`、`n`: 1–4） |
 
 `tako-20261002-1433` 版本的 Gemini Images 兼容改图存在参考图和返回结构问题。从 `tako-20261004-1212` 起已修复；两个 Gemini 模型的 JSON 与 multipart 兼容改图均已实测返回标准 `data[].b64_json`。下文原生接口和 helper 也可使用，原生生成/改图已验证。Grok 文生图和 JSON 改图都已验证返回可解码图片。当前上游 multipart 改图会忽略 `response_format`，需要 base64 返回时请使用 JSON 或 helper。Grok 的默认 URL 返回依赖 `imgen.x.ai` 下载链路，本次本机下载超时、服务端下载被拒；优先直接请求 base64 图片。
 

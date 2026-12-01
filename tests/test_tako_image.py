@@ -101,6 +101,45 @@ class ImageHelperContract(unittest.TestCase):
         finally:
             server.shutdown();server.server_close();thread.join()
 
+    def test_google_flow_nano_banana_flags_forwarded(self):
+        received = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                received.append((self.path, dict(self.headers), body))
+                self.send_response(200)
+                self.end_headers()
+                result = {'data': [{'b64_json': base64.b64encode(PNG).decode()}]}
+                self.wfile.write(json.dumps(result).encode())
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                env = dict(os.environ, TAKO_API_KEY='test-user-key', TAKO_BASE_URL=f'http://127.0.0.1:{server.server_port}')
+                out = root / 'banana.png'
+                run = subprocess.run([
+                    'python3', str(SCRIPT), 'generate', 'portrait in soft morning light',
+                    '--model', 'nano-banana-2.1', '--aspect-ratio', '9:16',
+                    '--upscale', '2k', '--thinking', 'high', '--n', '1',
+                    '--save-image', str(out)
+                ], env=env, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(out.read_bytes(), PNG)
+                path, _, body = received[-1]
+                self.assertEqual(path, '/v1/images/generations')
+                payload = json.loads(body)
+                self.assertEqual(payload['model'], 'nano-banana-2.1')
+                self.assertEqual(payload['aspect_ratio'], '9:16')
+                self.assertEqual(payload['upscale'], '2k')
+                self.assertEqual(payload['thinking'], 'high')
+                self.assertEqual(payload['response_format'], 'b64_json')
+        finally:
+            server.shutdown(); server.server_close(); thread.join()
+
 
 if __name__ == '__main__':
     unittest.main()

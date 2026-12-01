@@ -42,7 +42,7 @@ Use `scripts/tako-consult.sh` when you need a second frontier model to challenge
 
 ## Images: defaults and input boundaries
 
-- Default `gpt-image-2`, one output. `wan2.7-image` and `wan2.7-image-pro` are also available when the user's group exposes the Alibaba image channel; preserve an explicit model choice and do not silently switch models.
+- Default `gpt-image-2`, one output. `nano-banana-2.1` (Google Flow: `16:9`/`4:3`/`1:1`/`3:4`/`9:16`, `upscale`: `1k`/`2k`/`4k`, `thinking`: `low`/`medium`/`high`, `n`: 1–4, up to 5 reference images), `wan2.7-image`, and `wan2.7-image-pro` are also available when the user's group exposes those channels; preserve an explicit model choice and do not silently switch models.
 - Helper routes GPT to multipart editing, Grok to JSON/base64, Gemini to native `generateContent` with `inlineData`. Read the guide for direct API formats.
 - Gemini compatibility JSON/multipart edits were fixed in `tako-20261004-1212` and return `data[].b64_json`; the reference-loss/wrong-shape defect belongs to the older `tako-20261002-1433` build.
 - Two references were jointly used by `gpt-image-2`, `gemini-3.1-flash-image`, and `grok-imagine-image-quality`. Grok's current upstream limits edit sources to three. GPT/Gemini maxima and other models' multi-image behavior were not verified.
@@ -58,7 +58,7 @@ Minimal helper invocation from the skill directory:
 
 ## Video: defaults and input boundaries
 
-- `grok-imagine-video-1.5` is the only video model; the helper always submits it and maps the legacy name `grok-imagine-video` to it. Default `480p`, 5 seconds; `1080p` is available. Text-to-video and image-to-video are both supported; the reference image is optional. Duration is an integer 1–15 seconds for generation/editing and 2–10 seconds for extension.
+- Default `grok-imagine-video-1.5` (the helper maps the legacy name `grok-imagine-video` to it; default `480p`, 5 seconds; `1080p` is available; duration 1–15s for generation/editing and 2–10s for extension). `omni-1.2-flash` (Google Flow: audio-video sync, `360p`/`720p` default/`1080p`/`4k`, `16:9`/`9:16`, 3–15s default 8s, text/first-last frames/up to 5 reference images; no video edit/extend) is also supported via the same `/v1/videos/generations` + `/v1/videos/{id}` + `/v1/videos/{id}/content` flow; preserve an explicit `--model` choice.
 - Advanced inputs on `generate`: `--last-frame` locks the last frame (with `--image` it interpolates between the two frames and the prompt becomes optional); repeatable `--ref-image` keeps characters/products consistent across `@imageN` prompt citations; `--edit-video` rewrites an existing MP4 by prompt via `/v1/videos/edits`; `--extend-video` continues an MP4 from its last frame via `/v1/videos/extensions`. Edit and extend take a local MP4 ≤20MB or a URL, are mutually exclusive, and combine only with a prompt.
 - Video tasks are asynchronous: `generate` submits, polls until `SUCCESS`/`done`, then downloads the MP4 from `/v1/videos/{id}/content`. A finished MP4 is the only finished artifact — a 200 or a `SUCCESS` status alone is not a delivered video.
 - The submitted response is saved with `--out` before polling, so a timed-out or failed poll can be resumed with `scripts/tako-video.sh status <task_id>` instead of paying for a new submission.

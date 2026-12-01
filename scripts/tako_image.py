@@ -42,6 +42,12 @@ def build_request(args):
     fields = {'model':args.model, 'prompt':args.prompt, 'n':args.n, 'response_format':'b64_json'}
     if args.size:
         fields['size'] = args.size
+    if getattr(args, 'aspect_ratio', None):
+        fields['aspect_ratio'] = args.aspect_ratio
+    if getattr(args, 'upscale', None):
+        fields['upscale'] = args.upscale
+    if getattr(args, 'thinking', None):
+        fields['thinking'] = args.thinking
     if image is None:
         return '/v1/images/generations', json.dumps(fields).encode(), 'application/json'
     if args.model.startswith('grok-imagine-image'):
@@ -109,6 +115,9 @@ def main():
         mode.add_argument('--model', default='gpt-image-2')
         mode.add_argument('--n', type=int, default=1)
         mode.add_argument('--size')
+        mode.add_argument('--aspect-ratio', help='aspect ratio for models that support it (e.g. 16:9, 9:16, 1:1)')
+        mode.add_argument('--upscale', choices=['1k', '2k', '4k'], help='resolution tier for Google Flow image models')
+        mode.add_argument('--thinking', choices=['low', 'medium', 'high'], help='thinking level for Nano Banana 2.1')
         mode.add_argument('--out', help='save response JSON')
         mode.add_argument('--save-image', help='save image file(s); extension follows actual bytes')
         mode.add_argument('--timeout', type=float, default=240)

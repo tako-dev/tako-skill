@@ -436,6 +436,28 @@ class VideoHelperContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.save_video(MP4, root/'clip')
 
+    def test_google_flow_omni_defaults_and_validation(self):
+        server, bodies = self.recording_server()
+        env = self.make_env(server.server_port)
+        run = self.run_helper(['generate', 'sunlit cafe scene', '--model', 'omni-1.2-flash'], env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        request = bodies[0][1]
+        self.assertEqual(request['model'], 'omni-1.2-flash')
+        self.assertEqual(request['duration'], 8)
+        self.assertEqual(request['resolution'], '720p')
+
+        bad_dur = self.run_helper(['generate', 'too short', '--model', 'omni-1.2-flash', '--duration', '2'], env)
+        self.assertNotEqual(bad_dur.returncode, 0)
+        self.assertIn('between 3 and 15', bad_dur.stderr)
+
+        bad_edit = self.run_helper(['generate', 'edit clip', '--model', 'omni-1.2-flash', '--edit-video', 'https://cdn.example/a.mp4'], env)
+        self.assertNotEqual(bad_edit.returncode, 0)
+        self.assertIn('does not support --edit-video', bad_edit.stderr)
+
+        bad_last = self.run_helper(['generate', 'tail only', '--model', 'omni-1.2-flash', '--last-frame', 'https://cdn.example/last.png'], env)
+        self.assertNotEqual(bad_last.returncode, 0)
+        self.assertIn('requires --image', bad_last.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -176,13 +176,25 @@ def task_mode(args):
     return 'generate'
 
 
-def generate(args, base, key):
+def is_google_flow_model(model):
+    return model.strip().lower().startswith('omni-1.2')
+
+
+def resolved_model_options(args):
     model = MODEL_ALIASES.get(args.model, args.model)
+    flow_model = is_google_flow_model(model)
+    duration = args.duration if args.duration is not None else (8 if flow_model else 5)
+    resolution = args.resolution if args.resolution is not None else ('720p' if flow_model else '480p')
+    return model, duration, resolution
+
+
+def generate(args, base, key):
+    model, duration, resolution = resolved_model_options(args)
     if model != args.model:
         print(f'model {args.model!r} is deprecated; submitting as {model!r}', file=sys.stderr)
     mode = task_mode(args)
     body = {'model': model,
-            'duration': args.duration, 'resolution': args.resolution}
+            'duration': duration, 'resolution': resolution}
     if args.prompt:
         body['prompt'] = args.prompt
     if args.aspect_ratio:
@@ -255,8 +267,8 @@ def main():
     gen.add_argument('prompt', nargs='?',
                      help='prompt; optional only when both --image and --last-frame are given')
     gen.add_argument('--model', default='grok-imagine-video-1.5')
-    gen.add_argument('--duration', type=int, default=5)
-    gen.add_argument('--resolution', default='480p')
+    gen.add_argument('--duration', type=int, default=None)
+    gen.add_argument('--resolution', default=None)
     gen.add_argument('--aspect-ratio')
     gen.add_argument('--image', help='optional first-frame/reference image path or URL for image-to-video')
     gen.add_argument('--last-frame',
@@ -289,11 +301,22 @@ def main():
         if args.edit_video and args.extend_video:
             parser.error('--edit-video and --extend-video are mutually exclusive')
         mode = task_mode(args)
+        model, duration, _ = resolved_model_options(args)
+        flow_model = is_google_flow_model(model)
+        if flow_model and mode != 'generate':
+            parser.error(f'{model} does not support --{mode}-video')
         if mode == 'extend':
-            if not 2 <= args.duration <= 10:
+            if not 2 <= duration <= 10:
                 parser.error('--extend-video continues for 2 to 10 seconds; adjust --duration')
-        elif not 1 <= args.duration <= 15:
+        elif flow_model:
+            if not 3 <= duration <= 15:
+                parser.error('--duration must be between 3 and 15 seconds for ' + model)
+        elif not 1 <= duration <= 15:
             parser.error('--duration must be between 1 and 15 seconds')
+        if flow_model and len(args.ref_image) > 5:
+            parser.error(f'{model} supports at most 5 --ref-image inputs')
+        if flow_model and args.last_frame and not args.image:
+            parser.error(f'{model} requires --image when --last-frame is provided')
         if mode != 'generate':
             if args.image or args.last_frame or args.ref_image:
                 parser.error('--image/--last-frame/--ref-image only apply to new generations, '
