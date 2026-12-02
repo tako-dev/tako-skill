@@ -35,6 +35,7 @@ Read the relevant reference before constructing the request; load other referenc
 | Edit or extend an existing MP4 | [video](references/video.md) | `generate --edit-video` → `POST /v1/videos/edits`; `generate --extend-video` (2–10s) → `POST /v1/videos/extensions` |
 | Synthesize speech (default Bingtang), emotion instruct, or zero-shot voice clone | [audio](references/audio.md) | `scripts/tako-audio.sh tts`; `POST /v1/audio/speech` |
 | Transcribe speech / audio to text (ASR) | [audio](references/audio.md) | `scripts/tako-audio.sh asr`; `POST /v1/audio/transcriptions` |
+| Generate full songs or instrumental music (`lyria-3.5`) | [audio](references/audio.md) | `scripts/tako-audio.sh music`; `POST /v1/flow/music/generations` or `POST /v1/responses` |
 | Consult a second model for architecture/code critique | [consult](references/consult.md) | `scripts/tako-consult.sh`; `POST /v1/chat/completions` (`gpt-6.2-sol`) |
 | Classify, route, score or judge urgency | [System One](references/systemone.md) | `scripts/tako-systemone.sh` for one Noul; direct `POST /v1/systemone` for other question types |
 
@@ -73,10 +74,16 @@ Minimal helper invocation from the skill directory:
 - `tts <text>` calls `POST /v1/audio/speech` with default `--model mimo-v2.5-tts`, `--voice 冰糖`, `--format mp3` (`mp3|wav|opus`), optional `--speed`, optional `--instructions`, optional `--voice-sample`, required `--save-audio`, and optional `--out`.
 - When `--model` is omitted, `--voice-sample` auto-switches to `mimo-v2.5-tts-voiceclone` (local file ≤ 10,485,760 bytes encoded as `data:<audio-mime>;base64,...` in `voice`), and non-empty `--instructions` auto-switches to `mimo-v2.5-tts-instruct`. Explicit `--model` is always preserved.
 - `asr <audio_file>` calls `POST /v1/audio/transcriptions` (multipart `file` + `model`, default `speech_asr`, optional `--language` / `--prompt` / `--out`) and prints the recognized `text`.
+- `music [prompt]` calls `POST /v1/flow/music/generations` (`--model lyria-3.5`, Google Flow Music: vocal/instrumental, auto-lyrics or `--lyrics`/`--lyrics-file`, `--title`, `--bpm 40..240`, `--length 10..300`, `--format m4a|wav|both`, automatic cover art unless `--no-cover`), polls `GET /v1/flow/tasks/{id}`, and downloads artifacts via `--save-audio` / `--save-wav` / `--save-cover`. Persist `--out` on submit so timed-out polls resume via `tako-audio.sh music-status --task-json <file>` without paying twice.
 
 ```bash
 ./scripts/tako-audio.sh tts "你好，这是冰糖语音演示。" \
   --save-audio output/bingtang.mp3 --out output/bingtang.json
+
+./scripts/tako-audio.sh music "Warm acoustic indie folk about sunrise, clear vocals, 108 bpm" \
+  --title "First Light" --format both \
+  --out output/song-task.json --save-audio output/song.m4a \
+  --save-wav output/song.wav --save-cover output/song-cover.jpg
 ```
 
 ## External consultation: defaults and boundaries

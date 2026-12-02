@@ -413,6 +413,181 @@ class AudioHelperContract(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_music_generate_polls_and_saves_audio_wav_cover(self):
+        fake_m4a = b'\x00\x00\x00\x20ftypM4A \x00\x00\x00\x00M4A mp42isomFAKE-M4A-DATA'
+        fake_jpg = b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00FAKE-JPG'
+        calls = []
+        polls = [0]
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode('utf-8'))
+                calls.append(('POST', self.path, body))
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(
+                    json.dumps(
+                        {
+                            'task_id': 'task_music_123',
+                            'status': 'queued',
+                            'model': body.get('model'),
+                        }
+                    ).encode('utf-8')
+                )
+
+            def do_GET(self):
+                calls.append(('GET', self.path, None))
+                if self.path == '/v1/flow/tasks/task_music_123':
+                    polls[0] += 1
+                    st = 'running' if polls[0] == 1 else 'SUCCESS'
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.end_headers()
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                'task_id': 'task_music_123',
+                                'status': st,
+                                'params': {'title': 'First Light', 'format': 'both'},
+                            }
+                        ).encode('utf-8')
+                    )
+                elif self.path == '/v1/tasks/task_music_123/artifacts/audio/content':
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'audio/mp4')
+                    self.end_headers()
+                    self.wfile.write(fake_m4a)
+                elif self.path == '/v1/tasks/task_music_123/artifacts/audio_wav/content':
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'audio/wav')
+                    self.end_headers()
+                    self.wfile.write(FAKE_WAV)
+                elif self.path == '/v1/tasks/task_music_123/artifacts/cover/content':
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'image/jpeg')
+                    self.end_headers()
+                    self.wfile.write(fake_jpg)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                env = dict(
+                    os.environ,
+                    TAKO_API_KEY='secret-music-key',
+                    TAKO_BASE_URL=f'http://127.0.0.1:{server.server_port}',
+                )
+                out_json = root / 'song.json'
+                m4a_path = root / 'song.m4a'
+                wav_path = root / 'song.wav'
+                cover_path = root / 'cover.jpg'
+                run = subprocess.run(
+                    [
+                        str(SH_SCRIPT),
+                        'music',
+                        'Warm acoustic folk song about sunrise',
+                        '--title',
+                        'First Light',
+                        '--bpm',
+                        '108',
+                        '--length',
+                        '120',
+                        '--format',
+                        'both',
+                        '--poll-interval',
+                        '0.01',
+                        '--max-wait',
+                        '10',
+                        '--out',
+                        str(out_json),
+                        '--save-audio',
+                        str(m4a_path),
+                        '--save-wav',
+                        str(wav_path),
+                        '--save-cover',
+                        str(cover_path),
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(m4a_path.read_bytes(), fake_m4a)
+                self.assertEqual(wav_path.read_bytes(), FAKE_WAV)
+                self.assertEqual(cover_path.read_bytes(), fake_jpg)
+                saved_doc = json.loads(out_json.read_text(encoding='utf-8'))
+                self.assertEqual(saved_doc['task_id'], 'task_music_123')
+                self.assertEqual(saved_doc['status'], 'SUCCESS')
+                self.assertIn('audio_wav', saved_doc['saved_artifacts'])
+
+                method, path, body = calls[0]
+                self.assertEqual((method, path), ('POST', '/v1/flow/music/generations'))
+                self.assertEqual(body['model'], 'lyria-3.5')
+                self.assertEqual(body['title'], 'First Light')
+                self.assertEqual(body['bpm'], 108)
+                self.assertEqual(body['length'], 120)
+                self.assertEqual(body['format'], 'both')
+                self.assertFalse(body['instrumental'])
+                self.assertTrue(body['include_cover'])
+
+                # Resume via music-status --task-json without submitting a new task
+                resume_m4a = root / 'resume.m4a'
+                r_resume = subprocess.run(
+                    [
+                        str(SH_SCRIPT),
+                        'music-status',
+                        '--task-json',
+                        str(out_json),
+                        '--save-audio',
+                        str(resume_m4a),
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(r_resume.returncode, 0, r_resume.stderr)
+                self.assertEqual(resume_m4a.read_bytes(), fake_m4a)
+                self.assertEqual(sum(1 for c in calls if c[0] == 'POST'), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_music_validation_rejects_bad_args_before_network(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            existing = root / 'taken.m4a'
+            existing.write_bytes(b'old')
+            env = dict(os.environ, TAKO_API_KEY='secret-music-key', TAKO_BASE_URL='http://127.0.0.1:1')
+            cases = [
+                ['music'],
+                ['music', 'ambient', '--instrumental', '--lyrics', 'hello'],
+                ['music', 'ambient', '--bpm', '300'],
+                ['music', 'ambient', '--length', '5'],
+                ['music', 'ambient', '--format', 'm4a', '--save-wav', str(root / 'a.wav')],
+                ['music', 'ambient', '--no-cover', '--save-cover', str(root / 'c.jpg')],
+                ['music', 'ambient', '--save-audio', str(existing)],
+            ]
+            for argv in cases:
+                res = subprocess.run(
+                    ['python3', str(PY_SCRIPT)] + argv,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(res.returncode, 0, f'expected failure for {argv}')
+                self.assertNotIn('secret-music-key', res.stderr + res.stdout)
+            self.assertEqual(existing.read_bytes(), b'old')
+
 
 if __name__ == '__main__':
     unittest.main()

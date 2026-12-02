@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tako audio helper (TTS, voice instruct, zero-shot voice clone, and ASR). Uses only the Python standard library."""
+"""Tako audio helper (TTS, voice instruct, zero-shot voice clone, ASR, and Lyria 3.5 music). Uses only the Python standard library."""
 import argparse
 import base64
 import json
@@ -8,11 +8,17 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import uuid
 
 MAX_VOICE_SAMPLE_BYTES = 10485760  # 10 MiB
+MUSIC_SUBMIT_PATH = '/v1/flow/music/generations'
+MUSIC_STATUS_PATH = '/v1/flow/tasks/{task_id}'
+MUSIC_ARTIFACT_PATH = '/v1/tasks/{task_id}/artifacts/{key}/content'
+MUSIC_SUCCESS_STATES = {'success', 'succeeded', 'done', 'completed', 'finished', 'ok'}
+MUSIC_FAILURE_STATES = {'failure', 'failed', 'error', 'cancelled', 'canceled', 'rejected', 'expired'}
 
 AUDIO_MIME_TYPES = {
     '.mp3': 'audio/mpeg',
@@ -258,6 +264,301 @@ def run_asr(args, base: str, key: str) -> int:
     return 0
 
 
+def write_atomic_replace(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix='.' + path.name + '.', suffix='.tmp', dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def music_task_id_of(payload):
+    if isinstance(payload, list):
+        for entry in payload:
+            found = music_task_id_of(entry)
+            if found:
+                return found
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for field in ('task_id', 'id'):
+        if payload.get(field):
+            return str(payload[field])
+    for field in ('task', 'data'):
+        found = music_task_id_of(payload.get(field))
+        if found:
+            return found
+    return None
+
+
+def music_status_of(payload):
+    if isinstance(payload, list):
+        for entry in payload:
+            found = music_status_of(entry)
+            if found:
+                return found
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for field in ('status', 'state', 'task_status'):
+        if payload.get(field):
+            return str(payload[field])
+    for field in ('task', 'data'):
+        found = music_status_of(payload.get(field))
+        if found:
+            return found
+    return None
+
+
+def api_request_json(method: str, base: str, path: str, key: str, timeout: float, body=None) -> dict:
+    headers = {'Authorization': 'Bearer ' + key}
+    data = None
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+        data = json.dumps(body, ensure_ascii=False).encode('utf-8')
+    req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+    opener = urllib.request.build_opener(NoAPIRedirect())
+    with opener.open(req, timeout=timeout) as resp:
+        if not 200 <= resp.status < 300:
+            raise ValueError(f'Tako HTTP {resp.status}: unexpected response status')
+        raw = resp.read()
+    try:
+        parsed = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f'API returned invalid JSON response for {method} {path}') from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f'API returned non-object JSON response for {method} {path}')
+    return parsed
+
+
+def fetch_music_artifact(base: str, task_id: str, artifact_key: str, key: str, timeout: float) -> bytes:
+    path = MUSIC_ARTIFACT_PATH.format(task_id=task_id, key=artifact_key)
+    req = urllib.request.Request(base + path, headers={'Authorization': 'Bearer ' + key}, method='GET')
+    opener = urllib.request.build_opener(NoAPIRedirect())
+    with opener.open(req, timeout=timeout) as resp:
+        if not 200 <= resp.status < 300:
+            raise ValueError(f'Tako HTTP {resp.status}: failed to download {artifact_key}')
+        payload = resp.read()
+    if not payload:
+        raise ValueError(f'downloaded {artifact_key} artifact is empty; nothing saved')
+    if payload.lstrip().startswith(b'{'):
+        detail = f'API returned JSON error instead of {artifact_key} binary'
+        try:
+            err_json = json.loads(payload.decode('utf-8', errors='replace'))
+            if isinstance(err_json, dict):
+                err = err_json.get('error', err_json)
+                if isinstance(err, dict) and err.get('message'):
+                    detail = str(err['message'])
+                elif err:
+                    detail = str(err)
+        except ValueError:
+            pass
+        raise ValueError(f'{detail}; nothing saved')
+    return payload
+
+
+def validate_music_binary(data: bytes, expected_kind: str) -> None:
+    if expected_kind == 'wav':
+        if len(data) < 12 or data[:4] != b'RIFF' or data[8:12] != b'WAVE':
+            raise ValueError('downloaded WAV artifact is not a valid RIFF/WAVE file; nothing saved')
+    elif expected_kind == 'm4a':
+        if len(data) < 12 or b'ftyp' not in data[:32]:
+            raise ValueError('downloaded M4A artifact is not a valid MP4/M4A file; nothing saved')
+    elif expected_kind == 'cover':
+        is_jpg = len(data) >= 3 and data[:3] == b'\xff\xd8\xff'
+        is_png = len(data) >= 8 and data[:8] == b'\x89PNG\r\n\x1a\n'
+        is_webp = len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP'
+        if not (is_jpg or is_png or is_webp):
+            raise ValueError('downloaded cover artifact is not a recognized image file; nothing saved')
+
+
+def save_music_artifacts(args, base: str, task_id: str, key: str, fmt_hint: str = '') -> dict:
+    saved = {}
+    if args.save_audio:
+        audio_path = Path(args.save_audio)
+        audio_bytes = fetch_music_artifact(base, task_id, 'audio', key, args.timeout)
+        kind = 'wav' if fmt_hint == 'wav' or audio_path.suffix.lower() == '.wav' else 'm4a'
+        if kind == 'm4a' and audio_bytes[:4] == b'RIFF' and audio_bytes[8:12] == b'WAVE':
+            kind = 'wav'
+        validate_music_binary(audio_bytes, kind)
+        write_atomic_new(audio_path, audio_bytes)
+        saved['audio'] = {'path': str(audio_path), 'bytes': len(audio_bytes)}
+        print('Saved audio: ' + str(audio_path), file=sys.stderr)
+    if args.save_wav:
+        wav_path = Path(args.save_wav)
+        wav_key = 'audio' if fmt_hint == 'wav' else 'audio_wav'
+        wav_bytes = fetch_music_artifact(base, task_id, wav_key, key, args.timeout)
+        validate_music_binary(wav_bytes, 'wav')
+        write_atomic_new(wav_path, wav_bytes)
+        saved['audio_wav'] = {'path': str(wav_path), 'bytes': len(wav_bytes)}
+        print('Saved wav: ' + str(wav_path), file=sys.stderr)
+    if args.save_cover:
+        cover_path = Path(args.save_cover)
+        cover_bytes = fetch_music_artifact(base, task_id, 'cover', key, args.timeout)
+        validate_music_binary(cover_bytes, 'cover')
+        write_atomic_new(cover_path, cover_bytes)
+        saved['cover'] = {'path': str(cover_path), 'bytes': len(cover_bytes)}
+        print('Saved cover: ' + str(cover_path), file=sys.stderr)
+    return saved
+
+
+def run_music(args, base: str, key: str) -> int:
+    if args.lyrics and args.lyrics_file:
+        raise ValueError('--lyrics and --lyrics-file are mutually exclusive')
+    lyrics = args.lyrics
+    if args.lyrics_file:
+        lyrics_path = Path(args.lyrics_file)
+        if not lyrics_path.is_file():
+            raise ValueError(f'lyrics file not found: {lyrics_path}')
+        lyrics = lyrics_path.read_text(encoding='utf-8').strip()
+    if lyrics is not None:
+        lyrics = lyrics.strip()
+    if args.instrumental and lyrics:
+        raise ValueError('--instrumental cannot be combined with --lyrics or --lyrics-file')
+    prompt = (args.prompt or '').strip()
+    if not prompt and not lyrics:
+        raise ValueError('prompt or --lyrics/--lyrics-file is required for music generation')
+    if args.bpm is not None and not 40 <= args.bpm <= 240:
+        raise ValueError('--bpm must be between 40 and 240')
+    if args.length is not None and not 10 <= args.length <= 300:
+        raise ValueError('--length must be between 10 and 300 seconds')
+    if args.poll_interval <= 0 or args.max_wait <= 0:
+        raise ValueError('--poll-interval and --max-wait must be positive')
+    if args.save_wav and args.format == 'm4a':
+        raise ValueError('--save-wav requires --format wav or --format both')
+    if args.save_cover and args.no_cover:
+        raise ValueError('--save-cover cannot be combined with --no-cover')
+
+    for flag, raw_path in (
+        ('--save-audio', args.save_audio),
+        ('--save-wav', args.save_wav),
+        ('--save-cover', args.save_cover),
+        ('--out', args.out),
+    ):
+        if raw_path and Path(raw_path).exists():
+            raise ValueError(f'output already exists: {raw_path}; choose a new {flag} path')
+
+    payload = {
+        'model': args.model,
+        'instrumental': bool(args.instrumental),
+        'format': args.format,
+        'include_cover': not args.no_cover,
+    }
+    if prompt:
+        payload['prompt'] = prompt
+    if lyrics:
+        payload['lyrics'] = lyrics
+    if args.title:
+        payload['title'] = args.title.strip()
+    if args.bpm is not None:
+        payload['bpm'] = args.bpm
+    if args.length is not None:
+        payload['length'] = args.length
+    if args.seed is not None:
+        payload['seed'] = args.seed
+
+    submitted = api_request_json('POST', base, MUSIC_SUBMIT_PATH, key, args.timeout, body=payload)
+    if submitted.get('error'):
+        raise ValueError('API returned an error; inspect the response and do not retry blindly')
+    task_id = music_task_id_of(submitted)
+    if not task_id:
+        raise ValueError('submit response contains no task_id; do not retry blindly')
+
+    out_path = Path(args.out) if args.out else None
+    if out_path is not None:
+        write_atomic_new(out_path, (json.dumps(submitted, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+    print('Submitted music task: ' + task_id, file=sys.stderr)
+
+    deadline = time.monotonic() + args.max_wait
+    last_status = None
+    final_payload = submitted
+    while True:
+        status_payload = api_request_json(
+            'GET', base, MUSIC_STATUS_PATH.format(task_id=task_id), key, args.timeout
+        )
+        final_payload = status_payload
+        status = (music_status_of(status_payload) or '').lower()
+        if status and status != last_status:
+            print(f'Task {task_id} status: {status}', file=sys.stderr)
+            last_status = status
+        if status in MUSIC_SUCCESS_STATES:
+            break
+        if status in MUSIC_FAILURE_STATES:
+            if out_path is not None:
+                write_atomic_replace(
+                    out_path, (json.dumps(status_payload, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+                )
+            raise ValueError(
+                f'music task {task_id} failed with status {status!r}; '
+                'inspect the saved task JSON before paying for another run'
+            )
+        if time.monotonic() + args.poll_interval > deadline:
+            raise ValueError(
+                f'music task {task_id} still {status or "pending"} after --max-wait {args.max_wait:g}s; '
+                f'finish it later with `tako-audio.sh music-status {task_id}`'
+            )
+        time.sleep(args.poll_interval)
+
+    saved = save_music_artifacts(args, base, task_id, key, fmt_hint=args.format)
+    result = dict(final_payload)
+    if saved:
+        result['saved_artifacts'] = saved
+    if out_path is not None:
+        write_atomic_replace(out_path, (json.dumps(result, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+    else:
+        print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def run_music_status(args, base: str, key: str) -> int:
+    if not args.task_id and not args.task_json:
+        raise ValueError('music-status needs a task_id argument or --task-json')
+    for flag, raw_path in (
+        ('--save-audio', args.save_audio),
+        ('--save-wav', args.save_wav),
+        ('--save-cover', args.save_cover),
+        ('--out', args.out),
+    ):
+        if raw_path and Path(raw_path).exists():
+            raise ValueError(f'output already exists: {raw_path}; choose a new {flag} path')
+
+    task_id = args.task_id
+    if not task_id:
+        task_id = music_task_id_of(json.loads(Path(args.task_json).read_text(encoding='utf-8')))
+        if not task_id:
+            raise ValueError(f'no task_id in {args.task_json}')
+
+    payload = api_request_json('GET', base, MUSIC_STATUS_PATH.format(task_id=task_id), key, args.timeout)
+    status = (music_status_of(payload) or '').lower()
+    wants_download = bool(args.save_audio or args.save_wav or args.save_cover)
+    if wants_download and status not in MUSIC_SUCCESS_STATES:
+        raise ValueError(f'task {task_id} status is {status or "unknown"}, not finished; no artifacts downloaded')
+
+    fmt_hint = ''
+    params = payload.get('params')
+    if isinstance(params, dict) and params.get('format'):
+        fmt_hint = str(params['format']).lower()
+    saved = save_music_artifacts(args, base, task_id, key, fmt_hint=fmt_hint) if wants_download else {}
+    result = dict(payload)
+    if saved:
+        result['saved_artifacts'] = saved
+    if args.out:
+        write_atomic_new(Path(args.out), (json.dumps(result, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+    else:
+        print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='command', required=True)
@@ -285,6 +586,35 @@ def build_parser() -> argparse.ArgumentParser:
     asr.add_argument('--prompt', help='optional context or vocabulary hint')
     asr.add_argument('--out', help='optional full JSON response output path; never overwrites')
     asr.add_argument('--timeout', type=float, default=120, help='HTTP timeout in seconds (default: 120)')
+
+    music = modes.add_parser('music', help='generate a full song or instrumental via Google Flow Lyria 3.5')
+    music.add_argument('prompt', nargs='?', help='style, mood, and instrumentation prompt (optional when --lyrics is given)')
+    music.add_argument('--model', default='lyria-3.5', help='music model (default: lyria-3.5)')
+    music.add_argument('--lyrics', help='optional custom lyrics text')
+    music.add_argument('--lyrics-file', help='optional UTF-8 text file containing custom lyrics')
+    music.add_argument('--instrumental', action='store_true', help='generate instrumental music without vocals')
+    music.add_argument('--title', help='optional song title')
+    music.add_argument('--bpm', type=int, help='optional tempo in BPM (40..240)')
+    music.add_argument('--length', type=int, help='optional target duration in seconds (10..300)')
+    music.add_argument('--seed', type=int, help='optional integer random seed')
+    music.add_argument('--format', choices=('m4a', 'wav', 'both'), default='m4a', help='output format (default: m4a)')
+    music.add_argument('--no-cover', action='store_true', help='disable automatic cover art generation')
+    music.add_argument('--poll-interval', type=float, default=5, help='poll interval in seconds (default: 5)')
+    music.add_argument('--max-wait', type=float, default=600, help='maximum wait time in seconds (default: 600)')
+    music.add_argument('--save-audio', help='output main audio path (M4A or WAV); never overwrites')
+    music.add_argument('--save-wav', help='output lossless WAV path (requires --format both or wav); never overwrites')
+    music.add_argument('--save-cover', help='output cover image path (JPEG); never overwrites')
+    music.add_argument('--out', help='save task JSON (written on submit for crash recovery); never overwrites')
+    music.add_argument('--timeout', type=float, default=180, help='HTTP timeout in seconds (default: 180)')
+
+    mstat = modes.add_parser('music-status', help='check a music task or download finished audio/cover artifacts')
+    mstat.add_argument('task_id', nargs='?', help='music task id; or pass --task-json')
+    mstat.add_argument('--task-json', help='task JSON saved by `music --out`')
+    mstat.add_argument('--save-audio', help='download main audio artifact when succeeded; never overwrites')
+    mstat.add_argument('--save-wav', help='download lossless WAV artifact when succeeded; never overwrites')
+    mstat.add_argument('--save-cover', help='download cover art artifact when succeeded; never overwrites')
+    mstat.add_argument('--out', help='save status JSON; never overwrites')
+    mstat.add_argument('--timeout', type=float, default=180, help='HTTP timeout in seconds (default: 180)')
     return parser
 
 
@@ -301,7 +631,11 @@ def main() -> int:
     try:
         if args.command == 'tts':
             return run_tts(args, base, key)
-        return run_asr(args, base, key)
+        if args.command == 'asr':
+            return run_asr(args, base, key)
+        if args.command == 'music':
+            return run_music(args, base, key)
+        return run_music_status(args, base, key)
     except urllib.error.HTTPError as error:
         msg = http_error_message(error)
         print(f'Tako HTTP {error.code}: {msg}'.replace(key, '[redacted]'), file=sys.stderr)

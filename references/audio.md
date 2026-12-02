@@ -12,6 +12,7 @@
 | 情绪 / 语速 / 口吻控制 | `mimo-v2.5-tts-instruct` | `POST /v1/audio/speech` | 传 `--instructions` 且未显式指定 `--model` 时自动切换 |
 | 零样本声音克隆 | `mimo-v2.5-tts-voiceclone` | `POST /v1/audio/speech` | 传 `--voice-sample <file>`（≤ 10 MiB）且未显式指定 `--model` 时自动切换 |
 | 语音转写（ASR） | `speech_asr` | `POST /v1/audio/transcriptions` | `tako-audio.sh asr <audio_file>`（可选 `--language`、`--prompt`） |
+| 音乐生成（人声 / 纯音乐） | `lyria-3.5` | `POST /v1/flow/music/generations` / `POST /v1/responses` | `tako-audio.sh music "<prompt>"`（支持 `--lyrics`、`--instrumental`、`--bpm`、`--length`、`--format m4a\|wav\|both`、`--save-cover`） |
 
 > 显式传入 `--model` 时，helper 始终尊重用户选择，不会静默替换模型。
 
@@ -88,6 +89,33 @@
   --prompt "Tako Switch, MCP" \
   --out output/asr-warm.json
 ```
+
+### 5. 音乐生成（Google Flow `lyria-3.5`）
+
+使用 `music` 子命令通过 `POST /v1/flow/music/generations` 生成完整歌曲或纯音乐（固定按首计费 `$0.05/首`），自动轮询 `GET /v1/flow/tasks/{task_id}` 并拉取音频、无损 WAV 与封面图：
+
+```bash
+# 人声歌曲（不传 --lyrics 时自动作词并演唱；--format both 同时产出 M4A 与无损 WAV）
+./scripts/tako-audio.sh music \
+  "Warm acoustic indie folk song about watching sunrise with coffee, clear vocals, 108 bpm" \
+  --title "First Light" --bpm 108 --format both \
+  --out output/first-light.json \
+  --save-audio output/first-light.m4a \
+  --save-wav output/first-light.wav \
+  --save-cover output/first-light-cover.jpg
+
+# 纯音乐模式（--instrumental 互斥于 --lyrics/--lyrics-file）
+./scripts/tako-audio.sh music \
+  "Minimalist ambient lo-fi piano for late-night study, 86 bpm" \
+  --instrumental --length 60 --save-audio output/study.m4a
+
+# 若轮询超时，使用已落盘的任务 JSON 断点续查/下载，绝不重复发起付费任务
+./scripts/tako-audio.sh music-status --task-json output/first-light.json \
+  --save-audio output/first-light.m4a --save-cover output/first-light-cover.jpg
+```
+
+- 参数边界：`--bpm` 为 `40..240`、`--length` 为 `10..300` 秒、`--format` 为 `m4a|wav|both`（默认 `m4a`）；默认自动生成封面图（传 `--no-cover` 关闭）。
+- 也支持直接调用 `POST /v1/responses`（`model: "lyria-3.5"`，`stream: true/false`，额外参数放在 `metadata` 中），返回 `<audio controls src="...">` 签名直链、封面与歌词。
 
 ## 直接调用 API
 
