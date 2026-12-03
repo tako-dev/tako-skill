@@ -12,7 +12,7 @@
 | 情绪 / 语速 / 口吻控制 | `mimo-v2.5-tts-instruct` | `POST /v1/audio/speech` | 传 `--instructions` 且未显式指定 `--model` 时自动切换 |
 | 零样本声音克隆 | `mimo-v2.5-tts-voiceclone` | `POST /v1/audio/speech` | 传 `--voice-sample <file>`（≤ 10 MiB）且未显式指定 `--model` 时自动切换 |
 | 语音转写（ASR） | `speech_asr` | `POST /v1/audio/transcriptions` | `tako-audio.sh asr <audio_file>`（可选 `--language`、`--prompt`） |
-| 音乐生成（人声 / 纯音乐） | `lyria-3.5` | `POST /v1/flow/music/generations` / `POST /v1/responses` | `tako-audio.sh music "<prompt>"`（支持 `--lyrics`、`--instrumental`、`--bpm`、`--length`、`--format m4a\|wav\|both`、`--save-cover`） |
+| 音乐生成与编辑（创作 / 翻唱 / 续写 / 局部重绘 / 四轨分离） | `lyria-3.5` | `POST /v1/flow/music/generations` / `POST /v1/responses` | `tako-audio.sh music "<prompt>"`（支持 `--mode generate\|cover\|extend\|replace\|split_stems`、`--reference-audio`、`--source-clip-id`、`--strength`、`--extend-seconds`、`--region`、`--save-stems-dir`） |
 
 > 显式传入 `--model` 时，helper 始终尊重用户选择，不会静默替换模型。
 
@@ -109,12 +109,33 @@
   "Minimalist ambient lo-fi piano for late-night study, 86 bpm" \
   --instrumental --length 60 --save-audio output/study.m4a
 
+# 参考音频翻唱改编（--mode cover；也可用 --source-clip-id 复用上一首 clip_id 免重传）
+./scripts/tako-audio.sh music \
+  "Acoustic jazz-pop remix with warm upright bass and brushed drums" \
+  --mode cover --reference-audio output/first-light.m4a \
+  --strength 0.65 --auto-remove-vocals \
+  --out output/cover.json --save-audio output/cover.m4a
+
+# 音乐续写（--mode extend）与区间局部重绘（--mode replace，--region START:END 可重复）
+./scripts/tako-audio.sh music "Epic orchestral outro build-up" \
+  --mode extend --source-clip-id <clip_id> --extend-seconds 30 \
+  --save-audio output/extended.m4a
+
+./scripts/tako-audio.sh music "Switch chorus to electric guitar solo" \
+  --mode replace --source-clip-id <clip_id> --region 42:58 \
+  --save-audio output/replaced.m4a
+
+# 四轨分离（--mode split_stems：分离 vocals / drums / bass / other 到指定目录）
+./scripts/tako-audio.sh music \
+  --mode split_stems --source-clip-id <clip_id> \
+  --save-stems-dir output/stems
+
 # 若轮询超时，使用已落盘的任务 JSON 断点续查/下载，绝不重复发起付费任务
 ./scripts/tako-audio.sh music-status --task-json output/first-light.json \
   --save-audio output/first-light.m4a --save-cover output/first-light-cover.jpg
 ```
 
-- 参数边界：`--bpm` 为 `40..240`、`--length` 为 `10..300` 秒、`--format` 为 `m4a|wav|both`（默认 `m4a`）；默认自动生成封面图（传 `--no-cover` 关闭）。
+- 参数边界：`--bpm` 为 `40..240`、`--length` 为 `10..300` 秒、`--strength` 为 `0.01..1.0`、`--extend-seconds` 为 `5..180` 秒、`--extend-from` 为 `>= 0`、`--reference-audio` 本地文件不超过 `40 MiB`、`--format` 为 `m4a|wav|both`（默认 `m4a`）；默认自动生成封面图（`split_stems` 自动关闭，或传 `--no-cover` 关闭）。
 - 也支持直接调用 `POST /v1/responses`（`model: "lyria-3.5"`，`stream: true/false`，额外参数放在 `metadata` 中），返回 `<audio controls src="...">` 签名直链、封面与歌词。
 
 ## 直接调用 API

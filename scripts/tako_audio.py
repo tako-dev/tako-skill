@@ -14,9 +14,11 @@ import urllib.request
 import uuid
 
 MAX_VOICE_SAMPLE_BYTES = 10485760  # 10 MiB
+MAX_REFERENCE_AUDIO_BYTES = 41943040  # 40 MiB (Google Flow Music upload limit)
 MUSIC_SUBMIT_PATH = '/v1/flow/music/generations'
 MUSIC_STATUS_PATH = '/v1/flow/tasks/{task_id}'
 MUSIC_ARTIFACT_PATH = '/v1/tasks/{task_id}/artifacts/{key}/content'
+MUSIC_MODES = ('generate', 'cover', 'extend', 'replace', 'split_stems')
 MUSIC_SUCCESS_STATES = {'success', 'succeeded', 'done', 'completed', 'finished', 'ok'}
 MUSIC_FAILURE_STATES = {'failure', 'failed', 'error', 'cancelled', 'canceled', 'rejected', 'expired'}
 
@@ -382,7 +384,64 @@ def validate_music_binary(data: bytes, expected_kind: str) -> None:
             raise ValueError('downloaded cover artifact is not a recognized image file; nothing saved')
 
 
-def save_music_artifacts(args, base: str, task_id: str, key: str, fmt_hint: str = '') -> dict:
+def normalize_music_mode(raw_mode, has_ref: bool) -> str:
+    mode = (raw_mode or '').strip().lower()
+    if not mode:
+        return 'cover' if has_ref else 'generate'
+    if mode in ('generate', 'create', 'vocal', 'instrumental'):
+        return 'cover' if has_ref else 'generate'
+    if mode in ('cover', 'remix'):
+        return 'cover'
+    if mode == 'extend':
+        return 'extend'
+    if mode in ('replace', 'inpaint'):
+        return 'replace'
+    if mode in ('split_stems', 'stems', 'stem_split'):
+        return 'split_stems'
+    raise ValueError(f'unsupported --mode {raw_mode!r}; allowed: {", ".join(MUSIC_MODES)}')
+
+
+def encode_reference_audio(source: str):
+    cleaned = source.strip()
+    if cleaned.startswith(('http://', 'https://', 'data:')):
+        return cleaned
+    ref_path = Path(cleaned)
+    if not ref_path.is_file():
+        raise ValueError(f'reference audio file not found: {ref_path}')
+    ref_bytes = ref_path.read_bytes()
+    if not ref_bytes:
+        raise ValueError(f'reference audio file is empty: {ref_path}')
+    if len(ref_bytes) > MAX_REFERENCE_AUDIO_BYTES:
+        raise ValueError(
+            f'reference audio exceeds {MAX_REFERENCE_AUDIO_BYTES} bytes limit (got {len(ref_bytes)} bytes)'
+        )
+    return {
+        'b64': base64.b64encode(ref_bytes).decode('ascii'),
+        'mime_type': detect_audio_mime(ref_path),
+    }
+
+
+def parse_music_regions(raw_regions) -> list:
+    if not raw_regions:
+        return []
+    regions = []
+    for raw in raw_regions:
+        text = str(raw).strip()
+        if ':' not in text:
+            raise ValueError(f'--region must be START:END in seconds (got {raw!r})')
+        start_s_raw, end_s_raw = text.split(':', 1)
+        try:
+            start_s = float(start_s_raw.strip())
+            end_s = float(end_s_raw.strip())
+        except ValueError as exc:
+            raise ValueError(f'--region must contain numeric START:END seconds (got {raw!r})') from exc
+        if start_s < 0 or end_s <= start_s:
+            raise ValueError(f'--region must satisfy 0 <= START < END (got {raw!r})')
+        regions.append({'start_s': start_s, 'end_s': end_s})
+    return regions
+
+
+def save_music_artifacts(args, base: str, task_id: str, key: str, fmt_hint: str = '', payload=None) -> dict:
     saved = {}
     if args.save_audio:
         audio_path = Path(args.save_audio)
@@ -409,6 +468,37 @@ def save_music_artifacts(args, base: str, task_id: str, key: str, fmt_hint: str 
         write_atomic_new(cover_path, cover_bytes)
         saved['cover'] = {'path': str(cover_path), 'bytes': len(cover_bytes)}
         print('Saved cover: ' + str(cover_path), file=sys.stderr)
+    if getattr(args, 'save_stems_dir', None):
+        stems_dir = Path(args.save_stems_dir)
+        if stems_dir.exists() and not stems_dir.is_dir():
+            raise ValueError(f'--save-stems-dir is not a directory: {stems_dir}')
+        files = payload.get('files', []) if isinstance(payload, dict) else []
+        audio_entries = [
+            f for f in files
+            if isinstance(f, dict)
+            and f.get('artifact_key')
+            and not str(f.get('artifact_key', '')).startswith('cover')
+            and not str(f.get('mime_type', '')).lower().startswith('image/')
+        ]
+        if not audio_entries:
+            raise ValueError(f'task {task_id} returned no stem audio files to save into {stems_dir}')
+        stems_saved = []
+        for entry in audio_entries:
+            art_key = str(entry['artifact_key'])
+            stem_type = str(entry.get('stem_type') or '').strip()
+            raw_bytes = fetch_music_artifact(base, task_id, art_key, key, args.timeout)
+            is_wav = len(raw_bytes) >= 12 and raw_bytes[:4] == b'RIFF' and raw_bytes[8:12] == b'WAVE'
+            kind = 'wav' if is_wav else 'm4a'
+            validate_music_binary(raw_bytes, kind)
+            filename = f'stem-{stem_type}.{kind}' if stem_type else f'{art_key}.{kind}'
+            target = stems_dir / filename
+            write_atomic_new(target, raw_bytes)
+            item = {'artifact_key': art_key, 'path': str(target), 'bytes': len(raw_bytes)}
+            if stem_type:
+                item['stem_type'] = stem_type
+            stems_saved.append(item)
+            print('Saved stem: ' + str(target), file=sys.stderr)
+        saved['stems'] = stems_saved
     return saved
 
 
@@ -425,19 +515,38 @@ def run_music(args, base: str, key: str) -> int:
         lyrics = lyrics.strip()
     if args.instrumental and lyrics:
         raise ValueError('--instrumental cannot be combined with --lyrics or --lyrics-file')
+
+    ref_audio_raw = (args.reference_audio or '').strip()
+    source_clip_id = (args.source_clip_id or '').strip()
+    has_ref = bool(ref_audio_raw or source_clip_id)
+    mode = normalize_music_mode(args.mode, has_ref)
+
     prompt = (args.prompt or '').strip()
-    if not prompt and not lyrics:
+    if mode == 'generate' and not prompt and not lyrics:
         raise ValueError('prompt or --lyrics/--lyrics-file is required for music generation')
+    if mode != 'generate' and not has_ref:
+        raise ValueError(f'--reference-audio or --source-clip-id is required for --mode {mode}')
     if args.bpm is not None and not 40 <= args.bpm <= 240:
         raise ValueError('--bpm must be between 40 and 240')
     if args.length is not None and not 10 <= args.length <= 300:
         raise ValueError('--length must be between 10 and 300 seconds')
+    if args.strength is not None and not 0.01 <= args.strength <= 1.0:
+        raise ValueError('--strength must be between 0.01 and 1.0')
+    if args.extend_seconds is not None and not 5 <= args.extend_seconds <= 180:
+        raise ValueError('--extend-seconds must be between 5 and 180')
+    if args.extend_from is not None and args.extend_from < 0:
+        raise ValueError('--extend-from must be >= 0')
+    regions = parse_music_regions(args.region)
+    if mode == 'replace' and not regions:
+        raise ValueError('--region START:END (at least one) is required for --mode replace')
     if args.poll_interval <= 0 or args.max_wait <= 0:
         raise ValueError('--poll-interval and --max-wait must be positive')
     if args.save_wav and args.format == 'm4a':
         raise ValueError('--save-wav requires --format wav or --format both')
-    if args.save_cover and args.no_cover:
-        raise ValueError('--save-cover cannot be combined with --no-cover')
+    if args.save_cover and (args.no_cover or mode == 'split_stems'):
+        raise ValueError('--save-cover cannot be combined with --no-cover or --mode split_stems')
+    if args.save_stems_dir and Path(args.save_stems_dir).exists() and not Path(args.save_stems_dir).is_dir():
+        raise ValueError(f'--save-stems-dir is not a directory: {args.save_stems_dir}')
 
     for flag, raw_path in (
         ('--save-audio', args.save_audio),
@@ -448,11 +557,13 @@ def run_music(args, base: str, key: str) -> int:
         if raw_path and Path(raw_path).exists():
             raise ValueError(f'output already exists: {raw_path}; choose a new {flag} path')
 
+    include_cover = (not args.no_cover) and (mode != 'split_stems')
     payload = {
         'model': args.model,
+        'mode': mode,
         'instrumental': bool(args.instrumental),
         'format': args.format,
-        'include_cover': not args.no_cover,
+        'include_cover': include_cover,
     }
     if prompt:
         payload['prompt'] = prompt
@@ -466,6 +577,20 @@ def run_music(args, base: str, key: str) -> int:
         payload['length'] = args.length
     if args.seed is not None:
         payload['seed'] = args.seed
+    if ref_audio_raw:
+        payload['reference_audio'] = encode_reference_audio(ref_audio_raw)
+    if source_clip_id:
+        payload['source_clip_id'] = source_clip_id
+    if args.strength is not None:
+        payload['strength'] = args.strength
+    if args.extend_seconds is not None:
+        payload['extend_seconds'] = args.extend_seconds
+    if args.extend_from is not None:
+        payload['extend_from_seconds'] = args.extend_from
+    if regions:
+        payload['regions'] = regions
+    if args.auto_remove_vocals is not None:
+        payload['auto_remove_vocals'] = args.auto_remove_vocals
 
     submitted = api_request_json('POST', base, MUSIC_SUBMIT_PATH, key, args.timeout, body=payload)
     if submitted.get('error'):
@@ -509,7 +634,7 @@ def run_music(args, base: str, key: str) -> int:
             )
         time.sleep(args.poll_interval)
 
-    saved = save_music_artifacts(args, base, task_id, key, fmt_hint=args.format)
+    saved = save_music_artifacts(args, base, task_id, key, fmt_hint=args.format, payload=final_payload)
     result = dict(final_payload)
     if saved:
         result['saved_artifacts'] = saved
@@ -523,6 +648,8 @@ def run_music(args, base: str, key: str) -> int:
 def run_music_status(args, base: str, key: str) -> int:
     if not args.task_id and not args.task_json:
         raise ValueError('music-status needs a task_id argument or --task-json')
+    if args.save_stems_dir and Path(args.save_stems_dir).exists() and not Path(args.save_stems_dir).is_dir():
+        raise ValueError(f'--save-stems-dir is not a directory: {args.save_stems_dir}')
     for flag, raw_path in (
         ('--save-audio', args.save_audio),
         ('--save-wav', args.save_wav),
@@ -540,7 +667,7 @@ def run_music_status(args, base: str, key: str) -> int:
 
     payload = api_request_json('GET', base, MUSIC_STATUS_PATH.format(task_id=task_id), key, args.timeout)
     status = (music_status_of(payload) or '').lower()
-    wants_download = bool(args.save_audio or args.save_wav or args.save_cover)
+    wants_download = bool(args.save_audio or args.save_wav or args.save_cover or args.save_stems_dir)
     if wants_download and status not in MUSIC_SUCCESS_STATES:
         raise ValueError(f'task {task_id} status is {status or "unknown"}, not finished; no artifacts downloaded')
 
@@ -548,7 +675,7 @@ def run_music_status(args, base: str, key: str) -> int:
     params = payload.get('params')
     if isinstance(params, dict) and params.get('format'):
         fmt_hint = str(params['format']).lower()
-    saved = save_music_artifacts(args, base, task_id, key, fmt_hint=fmt_hint) if wants_download else {}
+    saved = save_music_artifacts(args, base, task_id, key, fmt_hint=fmt_hint, payload=payload) if wants_download else {}
     result = dict(payload)
     if saved:
         result['saved_artifacts'] = saved
@@ -587,9 +714,15 @@ def build_parser() -> argparse.ArgumentParser:
     asr.add_argument('--out', help='optional full JSON response output path; never overwrites')
     asr.add_argument('--timeout', type=float, default=120, help='HTTP timeout in seconds (default: 120)')
 
-    music = modes.add_parser('music', help='generate a full song or instrumental via Google Flow Lyria 3.5')
-    music.add_argument('prompt', nargs='?', help='style, mood, and instrumentation prompt (optional when --lyrics is given)')
+    music = modes.add_parser('music', help='generate or edit songs via Google Flow Lyria 3.5')
+    music.add_argument('prompt', nargs='?', help='style, mood, instrumentation, or edit instruction prompt')
     music.add_argument('--model', default='lyria-3.5', help='music model (default: lyria-3.5)')
+    music.add_argument(
+        '--mode',
+        choices=MUSIC_MODES,
+        default=None,
+        help='operation mode: generate (default), cover (default with reference audio/clip), extend, replace, or split_stems',
+    )
     music.add_argument('--lyrics', help='optional custom lyrics text')
     music.add_argument('--lyrics-file', help='optional UTF-8 text file containing custom lyrics')
     music.add_argument('--instrumental', action='store_true', help='generate instrumental music without vocals')
@@ -597,6 +730,32 @@ def build_parser() -> argparse.ArgumentParser:
     music.add_argument('--bpm', type=int, help='optional tempo in BPM (40..240)')
     music.add_argument('--length', type=int, help='optional target duration in seconds (10..300)')
     music.add_argument('--seed', type=int, help='optional integer random seed')
+    music.add_argument('--reference-audio', help='reference audio local path (<= 40 MiB), data URI, or public URL for editing')
+    music.add_argument('--source-clip-id', help='existing Flow Music clip_id from a prior task for follow-up editing')
+    music.add_argument('--strength', type=float, help='edit/cover strength (0.01..1.0)')
+    music.add_argument('--extend-seconds', type=int, help='seconds to add in extend mode (5..180)')
+    music.add_argument('--extend-from', type=float, help='timestamp in seconds to start extending from (>= 0)')
+    music.add_argument(
+        '--region',
+        action='append',
+        default=[],
+        metavar='START:END',
+        help='time range in seconds to replace in replace mode (repeatable, e.g. --region 12:24)',
+    )
+    vocals_group = music.add_mutually_exclusive_group()
+    vocals_group.add_argument(
+        '--auto-remove-vocals',
+        dest='auto_remove_vocals',
+        action='store_true',
+        default=None,
+        help='strip source vocals before remixing in cover mode',
+    )
+    vocals_group.add_argument(
+        '--no-auto-remove-vocals',
+        dest='auto_remove_vocals',
+        action='store_false',
+        help='preserve source vocals in cover mode',
+    )
     music.add_argument('--format', choices=('m4a', 'wav', 'both'), default='m4a', help='output format (default: m4a)')
     music.add_argument('--no-cover', action='store_true', help='disable automatic cover art generation')
     music.add_argument('--poll-interval', type=float, default=5, help='poll interval in seconds (default: 5)')
@@ -604,15 +763,17 @@ def build_parser() -> argparse.ArgumentParser:
     music.add_argument('--save-audio', help='output main audio path (M4A or WAV); never overwrites')
     music.add_argument('--save-wav', help='output lossless WAV path (requires --format both or wav); never overwrites')
     music.add_argument('--save-cover', help='output cover image path (JPEG); never overwrites')
+    music.add_argument('--save-stems-dir', help='directory to save separated stems (vocals/drums/bass/other); never overwrites')
     music.add_argument('--out', help='save task JSON (written on submit for crash recovery); never overwrites')
     music.add_argument('--timeout', type=float, default=180, help='HTTP timeout in seconds (default: 180)')
 
-    mstat = modes.add_parser('music-status', help='check a music task or download finished audio/cover artifacts')
+    mstat = modes.add_parser('music-status', help='check a music task or download finished audio/cover/stem artifacts')
     mstat.add_argument('task_id', nargs='?', help='music task id; or pass --task-json')
     mstat.add_argument('--task-json', help='task JSON saved by `music --out`')
     mstat.add_argument('--save-audio', help='download main audio artifact when succeeded; never overwrites')
     mstat.add_argument('--save-wav', help='download lossless WAV artifact when succeeded; never overwrites')
     mstat.add_argument('--save-cover', help='download cover art artifact when succeeded; never overwrites')
+    mstat.add_argument('--save-stems-dir', help='download separated stem artifacts into directory; never overwrites')
     mstat.add_argument('--out', help='save status JSON; never overwrites')
     mstat.add_argument('--timeout', type=float, default=180, help='HTTP timeout in seconds (default: 180)')
     return parser

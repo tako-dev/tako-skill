@@ -588,6 +588,151 @@ class AudioHelperContract(unittest.TestCase):
                 self.assertNotIn('secret-music-key', res.stderr + res.stdout)
             self.assertEqual(existing.read_bytes(), b'old')
 
+    def test_music_edit_modes_cover_extend_replace_and_split_stems(self):
+        fake_m4a = b'\x00\x00\x00\x20ftypM4A \x00\x00\x00\x00M4A mp42isomFAKE-STEM-M4A'
+        submissions = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                payload = json.loads(self.rfile.read(length).decode('utf-8'))
+                submissions.append(payload)
+                tid = f"music_{payload.get('mode', 'gen')}_{len(submissions)}"
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(json.dumps({'task_id': tid, 'status': 'queued'}).encode('utf-8'))
+
+            def do_GET(self):
+                if self.path.startswith('/v1/flow/tasks/music_split_stems_'):
+                    body = {
+                        'task_id': self.path.rsplit('/', 1)[-1],
+                        'status': 'completed',
+                        'mode': 'split_stems',
+                        'files': [
+                            {'artifact_key': 'audio', 'mime_type': 'audio/mp4', 'stem_type': 'vocals'},
+                            {'artifact_key': 'audio_1', 'mime_type': 'audio/mp4', 'stem_type': 'drums'},
+                        ],
+                    }
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.end_headers()
+                    self.wfile.write(json.dumps(body).encode('utf-8'))
+                    return
+                if self.path.startswith('/v1/flow/tasks/'):
+                    body = {
+                        'task_id': self.path.rsplit('/', 1)[-1],
+                        'status': 'completed',
+                        'clip_id': 'clip_edited_1',
+                        'files': [{'artifact_key': 'audio', 'mime_type': 'audio/mp4'}],
+                    }
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.end_headers()
+                    self.wfile.write(json.dumps(body).encode('utf-8'))
+                    return
+                if self.path.endswith('/content'):
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'audio/mp4')
+                    self.end_headers()
+                    self.wfile.write(fake_m4a)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                ref = root / 'source.mp3'
+                ref.write_bytes(FAKE_MP3)
+                env = dict(os.environ)
+                env['TAKO_API_KEY'] = 'secret-edit-key'
+                env['TAKO_BASE_URL'] = f'http://127.0.0.1:{server.server_port}'
+
+                # 1. Cover with local reference audio + strength + auto-remove-vocals
+                r_cover = subprocess.run(
+                    [
+                        'python3', str(PY_SCRIPT), 'music', 'Jazz remix',
+                        '--mode', 'cover', '--reference-audio', str(ref),
+                        '--strength', '0.7', '--auto-remove-vocals',
+                        '--poll-interval', '0.01', '--save-audio', str(root / 'cover.m4a'),
+                    ],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(r_cover.returncode, 0, r_cover.stderr)
+                self.assertEqual(submissions[0]['mode'], 'cover')
+                self.assertEqual(submissions[0]['strength'], 0.7)
+                self.assertTrue(submissions[0]['auto_remove_vocals'])
+                self.assertEqual(submissions[0]['reference_audio']['mime_type'], 'audio/mpeg')
+
+                # 2. Extend + Replace with --region
+                r_ext = subprocess.run(
+                    [
+                        'python3', str(PY_SCRIPT), 'music', 'Bigger outro',
+                        '--mode', 'extend', '--source-clip-id', 'clip_1',
+                        '--extend-seconds', '30', '--extend-from', '90',
+                        '--poll-interval', '0.01', '--save-audio', str(root / 'ext.m4a'),
+                    ],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(r_ext.returncode, 0, r_ext.stderr)
+                self.assertEqual(submissions[1]['extend_seconds'], 30)
+                self.assertEqual(submissions[1]['extend_from_seconds'], 90.0)
+
+                r_rep = subprocess.run(
+                    [
+                        'python3', str(PY_SCRIPT), 'music', 'Guitar solo',
+                        '--mode', 'replace', '--source-clip-id', 'clip_1',
+                        '--region', '12:24', '--region', '40.5:52',
+                        '--poll-interval', '0.01', '--save-audio', str(root / 'rep.m4a'),
+                    ],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(r_rep.returncode, 0, r_rep.stderr)
+                self.assertEqual(
+                    submissions[2]['regions'],
+                    [{'start_s': 12.0, 'end_s': 24.0}, {'start_s': 40.5, 'end_s': 52.0}],
+                )
+
+                # 3. Split stems into directory
+                stems_dir = root / 'stems'
+                r_stems = subprocess.run(
+                    [
+                        'python3', str(PY_SCRIPT), 'music',
+                        '--mode', 'split_stems', '--source-clip-id', 'clip_1',
+                        '--poll-interval', '0.01', '--save-stems-dir', str(stems_dir),
+                    ],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(r_stems.returncode, 0, r_stems.stderr)
+                self.assertFalse(submissions[3]['include_cover'])
+                self.assertEqual((stems_dir / 'stem-vocals.m4a').read_bytes(), fake_m4a)
+                self.assertEqual((stems_dir / 'stem-drums.m4a').read_bytes(), fake_m4a)
+
+                # 4. Validation failures before network
+                for bad_argv in (
+                    ['music', '--mode', 'cover', 'no ref'],
+                    ['music', '--mode', 'replace', '--source-clip-id', 'c1', 'no regions'],
+                    ['music', '--mode', 'replace', '--source-clip-id', 'c1', '--region', '20:10'],
+                    ['music', '--mode', 'extend', '--source-clip-id', 'c1', '--extend-seconds', '2'],
+                    ['music', '--mode', 'cover', '--source-clip-id', 'c1', '--strength', '1.5'],
+                ):
+                    r_bad = subprocess.run(
+                        ['python3', str(PY_SCRIPT)] + bad_argv,
+                        env=env, capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(r_bad.returncode, 0, f'expected failure for {bad_argv}')
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
 
 if __name__ == '__main__':
     unittest.main()
