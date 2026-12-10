@@ -2,14 +2,19 @@
 """Tako image helper. Uses only the Python standard library; no automatic retries."""
 import argparse
 import base64
+import concurrent.futures
 import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import sys
 import urllib.error
 import urllib.request
 import uuid
+
+DEFAULT_MODEL = 'gpt-image-2.5-sunburst'
+MAX_PARALLEL_MODELS = 4
 
 
 class NoAPIRedirect(urllib.request.HTTPRedirectHandler):
@@ -104,6 +109,72 @@ def save_images(outputs, target, timeout):
     return paths
 
 
+def model_slug(model):
+    """Filesystem-safe model identifier used to keep parallel outputs distinct."""
+    slug = re.sub(r'[^a-z0-9.]+', '-', model.strip().lower()).strip('-')
+    return slug or 'model'
+
+
+def resolve_models(args):
+    """--model and --models are mutually exclusive (exit 2 when both given); returns the deduped --models list or a single-model list."""
+    if args.models:
+        models = []
+        for raw in args.models.split(','):
+            model = raw.strip()
+            if model and model not in models:
+                models.append(model)
+        if len(models) > MAX_PARALLEL_MODELS:
+            raise ValueError(f'--models supports at most {MAX_PARALLEL_MODELS} models per call')
+        if models:
+            return models
+    return [args.model or DEFAULT_MODEL]
+
+
+def run_one(args, key, model, suffix=None):
+    """Run one paid request. Never retries; per-model failures are returned, not raised."""
+    model_args = argparse.Namespace(**vars(args))
+    model_args.model = model
+    result = {'model': model, 'ok': False}
+    try:
+        path, body, content_type = build_request(model_args)
+        base = os.environ.get('TAKO_BASE_URL', 'https://tako.shiroha.tech').rstrip('/')
+        req = urllib.request.Request(base + path, data=body, headers={
+            'Authorization': 'Bearer ' + key, 'Content-Type': content_type}, method='POST')
+        opener = urllib.request.build_opener(NoAPIRedirect())
+        with opener.open(req, timeout=model_args.timeout) as resp:
+            response = json.load(resp)
+        outputs = image_outputs(response)
+        if response.get('error') or not outputs:
+            raise ValueError('API returned an error or no image; inspect the response and do not retry blindly')
+        saved = []
+        # Retain a successful response before a CDN download failure, so no regeneration is needed.
+        if model_args.out:
+            out_path = Path(model_args.out)
+            if suffix:
+                out_path = out_path.with_name(f'{out_path.stem}-{suffix}{out_path.suffix}')
+            out_path.write_text(json.dumps(response, ensure_ascii=False) + '\n', encoding='utf-8')
+            result['out_path'] = str(out_path)
+        if model_args.save_image:
+            image_path = Path(model_args.save_image)
+            if suffix:
+                image_path = image_path.with_name(f'{image_path.stem}-{suffix}{image_path.suffix}')
+            for saved_path in save_images(outputs, image_path, model_args.timeout):
+                print('Saved image: ' + saved_path, file=sys.stderr)
+                saved.append(saved_path)
+        result.update(ok=True, saved_paths=saved, response=response)
+    except urllib.error.HTTPError as error:
+        try:
+            message = json.loads(error.read()).get('error', {})
+            if isinstance(message, dict):
+                message = message.get('message', 'request rejected')
+        except (ValueError, AttributeError):
+            message = 'request rejected'
+        result['error'] = f'Tako HTTP {error.code}: {str(message).replace(key, "[redacted]")}'
+    except (ValueError, OSError, urllib.error.URLError) as error:
+        result['error'] = str(error).replace(key, '[redacted]')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='command', required=True)
@@ -112,7 +183,8 @@ def main():
         if name == 'edit':
             mode.add_argument('image')
         mode.add_argument('prompt')
-        mode.add_argument('--model', default='gpt-image-2')
+        mode.add_argument('--model', help=f'single image model (default: {DEFAULT_MODEL})')
+        mode.add_argument('--models', help='comma-separated 2-4 image models; renders the same prompt in parallel for comparison')
         mode.add_argument('--n', type=int, default=1)
         mode.add_argument('--size')
         mode.add_argument('--aspect-ratio', help='aspect ratio for models that support it (e.g. 16:9, 9:16, 1:1)')
@@ -129,40 +201,48 @@ def main():
         parser.error('--n must be between 1 and 128')
     if args.timeout <= 0:
         parser.error('--timeout must be positive')
-    if args.save_image and Path(args.save_image).exists():
-        parser.error('output already exists; choose a new --save-image path')
+    if args.model and args.models:
+        parser.error('use either --model or --models, not both')
     try:
-        path, body, content_type = build_request(args)
-        base = os.environ.get('TAKO_BASE_URL', 'https://tako.shiroha.tech').rstrip('/')
-        req = urllib.request.Request(base + path, data=body, headers={
-            'Authorization':'Bearer ' + key, 'Content-Type':content_type}, method='POST')
-        opener = urllib.request.build_opener(NoAPIRedirect())
-        with opener.open(req, timeout=args.timeout) as resp:
-            response = json.load(resp)
-        outputs = image_outputs(response)
-        if response.get('error') or not outputs:
-            raise ValueError('API returned an error or no image; inspect the response and do not retry blindly')
-        # Retain a successful response before a CDN download failure, so no regeneration is needed.
-        if args.out:
-            Path(args.out).write_text(json.dumps(response, ensure_ascii=False) + '\n', encoding='utf-8')
-        if args.save_image:
-            for saved in save_images(outputs, args.save_image, args.timeout):
-                print('Saved image: ' + saved, file=sys.stderr)
+        models = resolve_models(args)
+    except ValueError as error:
+        parser.error(str(error))
+    parallel = len(models) > 1
+    if not parallel and args.save_image and Path(args.save_image).exists():
+        parser.error('output already exists; choose a new --save-image path')
+    if parallel and args.save_image:
+        base = Path(args.save_image)
+        for model in models:
+            candidate = base.with_name(f'{base.stem}-{model_slug(model)}')
+            for suffix in (base.suffix, '.png', '.jpg', '.webp'):
+                if candidate.with_suffix(suffix).exists():
+                    parser.error(f'output already exists: {candidate.with_suffix(suffix)}; choose a new --save-image path')
+
+    if not parallel:
+        result = run_one(args, key, models[0])
+        if not result['ok']:
+            print(result['error'], file=sys.stderr)
+            return 1
         if not args.out:
-            print(json.dumps(response, ensure_ascii=False))
-    except urllib.error.HTTPError as error:
-        try:
-            message = json.loads(error.read()).get('error', {})
-            if isinstance(message, dict):
-                message = message.get('message', 'request rejected')
-        except (ValueError, AttributeError):
-            message = 'request rejected'
-        print(f'Tako HTTP {error.code}: {str(message).replace(key, "[redacted]")}', file=sys.stderr)
-        return 1
-    except (ValueError, OSError, urllib.error.URLError) as error:
-        print(str(error).replace(key, '[redacted]'), file=sys.stderr)
-        return 1
-    return 0
+            print(json.dumps(result['response'], ensure_ascii=False))
+        return 0
+
+    print(f'[tako-image] 并行生成 {len(models)} 个模型 × {args.n} 张/模型 = {len(models) * args.n} 张付费图片: {", ".join(models)}', file=sys.stderr)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(models)) as pool:
+        futures = [pool.submit(run_one, args, key, model, model_slug(model)) for model in models]
+        results = [future.result() for future in futures]
+
+    for result in results:
+        if not result['ok']:
+            print(f"{result['model']}: {result['error']}", file=sys.stderr)
+    summary = {
+        'models': models,
+        'succeeded': sum(1 for result in results if result['ok']),
+        'failed': sum(1 for result in results if not result['ok']),
+        'results': [{key_: value for key_, value in result.items() if key_ != 'response'} for result in results],
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0 if summary['succeeded'] else 1
 
 
 if __name__ == '__main__':

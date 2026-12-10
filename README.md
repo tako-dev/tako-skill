@@ -119,7 +119,7 @@ export TAKO_API_KEY="YOUR_COMPLETE_TAKO_USER_KEY"
 
 ```text
 使用 tako-skill，生成一张暖色陶瓷马克杯的产品摄影。
-使用 gpt-image-2，把响应 JSON 和图片分别保存到 output/。
+使用 gpt-image-2.5-sunburst，把响应 JSON 和图片分别保存到 output/。
 打开图片确认生成成功，再把图片给我；不要打印 API Key。
 ```
 

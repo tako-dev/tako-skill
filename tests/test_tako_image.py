@@ -1,3 +1,4 @@
+import argparse
 import base64
 import importlib.util
 import json
@@ -79,6 +80,96 @@ class ImageHelperContract(unittest.TestCase):
                 self.assertNotIn('test-user-key',run.stderr+run.stdout)
         finally:
             server.shutdown();server.server_close();thread.join()
+
+    def test_default_model_is_sunburst(self):
+        received = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                received.append(json.loads(body)['model'])
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({'data':[{'b64_json':base64.b64encode(PNG).decode()}]}).encode())
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                output = Path(temporary)/'default.png'
+                env = dict(os.environ, TAKO_API_KEY='test-user-key', TAKO_BASE_URL=f'http://127.0.0.1:{server.server_port}')
+                run = subprocess.run(['python3',str(SCRIPT),'generate','draw','--save-image',str(output)],env=env,capture_output=True,text=True)
+                self.assertEqual(run.returncode,0,run.stderr)
+                self.assertEqual(received,['gpt-image-2.5-sunburst'])
+                self.assertEqual(output.read_bytes(),PNG)
+        finally:
+            server.shutdown();server.server_close();thread.join()
+
+    def test_parallel_models_keep_partial_success_and_suffix_files(self):
+        received = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                model = json.loads(body)['model']
+                received.append(model)
+                if model == 'nano-banana-2.1':
+                    self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"upstream exploded"}}')
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({'data':[{'b64_json':base64.b64encode(PNG).decode()}]}).encode())
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                env = dict(os.environ, TAKO_API_KEY='test-user-key', TAKO_BASE_URL=f'http://127.0.0.1:{server.server_port}')
+                run = subprocess.run(
+                    ['python3',str(SCRIPT),'generate','compare prompt',
+                     '--models','gpt-image-2.5-sunburst,nano-banana-2.1',
+                     '--save-image',str(root/'compare.png')],
+                    env=env,capture_output=True,text=True)
+                self.assertEqual(run.returncode,0,run.stderr)
+                self.assertIn('[tako-image] 并行生成 2 个模型 × 1 张/模型 = 2 张付费图片: gpt-image-2.5-sunburst, nano-banana-2.1',run.stderr)
+                summary = json.loads(run.stdout)
+                self.assertEqual(summary['succeeded'],1)
+                self.assertEqual(summary['failed'],1)
+                by_model = {result['model']: result for result in summary['results']}
+                self.assertTrue(by_model['gpt-image-2.5-sunburst']['ok'])
+                self.assertFalse(by_model['nano-banana-2.1']['ok'])
+                self.assertIn('500', by_model['nano-banana-2.1']['error'])
+                self.assertEqual((root/'compare-gpt-image-2.5-sunburst.png').read_bytes(),PNG)
+                self.assertFalse((root/'compare-nano-banana-2.1.png').exists())
+                self.assertFalse((root/'compare.png').exists())
+                # Exactly one paid request per model: failures are never retried.
+                self.assertEqual(sorted(received),['gpt-image-2.5-sunburst','nano-banana-2.1'])
+        finally:
+            server.shutdown();server.server_close();thread.join()
+
+    def test_model_selection_guards(self):
+        env = dict(os.environ, TAKO_API_KEY='test-user-key', TAKO_BASE_URL='http://127.0.0.1:9')
+        run = subprocess.run(['python3',str(SCRIPT),'generate','draw','--model','gpt-image-2','--models','a,b'],env=env,capture_output=True,text=True)
+        self.assertEqual(run.returncode,2)
+        self.assertIn('not both',run.stderr)
+        run = subprocess.run(['python3',str(SCRIPT),'generate','draw','--models','a,b,c,d,e'],env=env,capture_output=True,text=True)
+        self.assertEqual(run.returncode,2)
+        self.assertIn('at most 4',run.stderr)
+
+    def test_model_slug_and_model_resolution(self):
+        spec=importlib.util.spec_from_file_location('tako_image',SCRIPT)
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        self.assertEqual(module.model_slug('gpt-image-2.5-sunburst'),'gpt-image-2.5-sunburst')
+        self.assertEqual(module.model_slug('google/nano banana'),'google-nano-banana')
+        self.assertEqual(module.model_slug('  '),'model')
+        self.assertEqual(module.resolve_models(argparse.Namespace(models='a,b,a', model=None)),['a','b'])
+        self.assertEqual(module.resolve_models(argparse.Namespace(models=None, model='gpt-image-2')),['gpt-image-2'])
+        self.assertEqual(module.resolve_models(argparse.Namespace(models=None, model=None)),['gpt-image-2.5-sunburst'])
 
     def test_image_download_does_not_send_tako_auth(self):
         spec=importlib.util.spec_from_file_location('tako_image',SCRIPT)

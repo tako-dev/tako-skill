@@ -28,6 +28,7 @@ Read the relevant reference before constructing the request; load other referenc
 | Check token or billing usage | [usage](references/usage.md) | `scripts/tako-usage.sh`; read-only `GET /api/usage/token/` or billing endpoints |
 | Search and cite sources | [search](references/search.md) | `scripts/tako-search.sh`; `POST /v1/search` |
 | Generate an image | [images](references/images.md) | `scripts/tako-image.sh generate`; `POST /v1/images/generations` |
+| Compare several image models in one go | [parallel comparison](references/images.md#多模型并行对比) | `scripts/tako-image.sh generate --models a,b,c`; MCP `models: [...]` |
 | Edit one reference image | [images](references/images.md) | `scripts/tako-image.sh edit`; `POST /v1/images/edits` or native Gemini |
 | Edit or combine multiple references | [multi-reference recipe](references/images.md#直接调用多张参考图) | Direct JSON `images[].image_url`; the helper takes one image |
 | Generate a video (text-to-video or image-to-video) | [video](references/video.md) | `scripts/tako-video.sh generate`; `POST /v1/videos/generations` then poll `GET /v1/videos/{id}` |
@@ -43,7 +44,8 @@ Use `scripts/tako-consult.sh` when you need a second frontier model to challenge
 
 ## Images: defaults and input boundaries
 
-- Default `gpt-image-2`, one output. `nano-banana-2.1` (Google Flow: `16:9`/`4:3`/`1:1`/`3:4`/`9:16`, `upscale`: `1k`/`2k`/`4k`, `thinking`: `low`/`medium`/`high`, `n`: 1–4, up to 5 reference images), `wan2.7-image`, and `wan2.7-image-pro` are also available when the user's group exposes those channels; preserve an explicit model choice and do not silently switch models.
+- Default `gpt-image-2.5-sunburst`, one output. `nano-banana-2.1` (Google Flow: `16:9`/`4:3`/`1:1`/`3:4`/`9:16`, `upscale`: `1k`/`2k`/`4k`, `thinking`: `low`/`medium`/`high`, `n`: 1–4, up to 5 reference images), `wan2.7-image`, and `wan2.7-image-pro` are also available when the user's group exposes those channels; preserve an explicit model choice and do not silently switch models.
+- When the user wants creative options, visual-design variants or a comparison and has not pinned a single model, offer 2-3 complementary models and render them in parallel: `--models gpt-image-2.5-sunburst,nano-banana-2.1` (helper) or `models: [...]` (MCP `tako_generate_image`). Tell the user how many paid images will be generated first, and stop at 2-3 unless they ask for more. Each file is suffixed with the model name; one model failing never hides the others, and nothing is retried automatically.
 - Helper routes GPT to multipart editing, Grok to JSON/base64, Gemini to native `generateContent` with `inlineData`. Read the guide for direct API formats.
 - Gemini compatibility JSON/multipart edits were fixed in `tako-20261004-1212` and return `data[].b64_json`; the reference-loss/wrong-shape defect belongs to the older `tako-20261002-1433` build.
 - Two references were jointly used by `gpt-image-2`, `gemini-3.1-flash-image`, and `grok-imagine-image-quality`. Grok's current upstream limits edit sources to three. GPT/Gemini maxima and other models' multi-image behavior were not verified.
@@ -55,6 +57,14 @@ Minimal helper invocation from the skill directory:
 ```bash
 ./scripts/tako-image.sh generate "a coral ceramic mug, warm product photography" \
   --out response.json --save-image output/mug.png
+```
+
+Parallel comparison (one paid request per model, files suffixed by model):
+
+```bash
+./scripts/tako-image.sh generate "a coral ceramic mug, warm product photography" \
+  --models gpt-image-2.5-sunburst,nano-banana-2.1 --save-image output/mug.png
+# → output/mug-gpt-image-2.5-sunburst.png, output/mug-nano-banana-2.1.png
 ```
 
 ## Video: defaults and input boundaries
