@@ -136,6 +136,7 @@ class ImageHelperContract(unittest.TestCase):
                      '--save-image',str(root/'compare.png')],
                     env=env,capture_output=True,text=True)
                 self.assertEqual(run.returncode,0,run.stderr)
+                self.assertIn('[tako-image] 并行生成 2 个模型 × 1 张/模型 = 2 张付费图片: gpt-image-2.5-sunburst, nano-banana-2.1',run.stderr)
                 summary = json.loads(run.stdout)
                 self.assertEqual(summary['succeeded'],1)
                 self.assertEqual(summary['failed'],1)

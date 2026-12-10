@@ -116,7 +116,7 @@ def model_slug(model):
 
 
 def resolve_models(args):
-    """models[] wins over --model; an explicit user choice is never overridden."""
+    """--model and --models are mutually exclusive (exit 2 when both given); returns the deduped --models list or a single-model list."""
     if args.models:
         models = []
         for raw in args.models.split(','):
@@ -227,6 +227,7 @@ def main():
             print(json.dumps(result['response'], ensure_ascii=False))
         return 0
 
+    print(f'[tako-image] 并行生成 {len(models)} 个模型 × {args.n} 张/模型 = {len(models) * args.n} 张付费图片: {", ".join(models)}', file=sys.stderr)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(models)) as pool:
         futures = [pool.submit(run_one, args, key, model, model_slug(model)) for model in models]
         results = [future.result() for future in futures]
