@@ -458,6 +458,28 @@ class VideoHelperContract(unittest.TestCase):
         self.assertNotEqual(bad_last.returncode, 0)
         self.assertIn('requires --image', bad_last.stderr)
 
+    def test_seedance_and_happywan_defaults_and_validation(self):
+        server, bodies = self.recording_server()
+        env = self.make_env(server.server_port)
+
+        r_sd = self.run_helper(['generate', 'ocean waves', '--model', 'doubao-seedance-2.0-mini', '--duration', '4'], env)
+        self.assertEqual(r_sd.returncode, 0, r_sd.stderr)
+        self.assertEqual(bodies[0][1]['resolution'], '720p')
+        self.assertEqual(bodies[0][1]['duration'], 4)
+
+        bad_sd = self.run_helper(['generate', 'too short', '--model', 'doubao-seedance-2.0', '--duration', '2'], env)
+        self.assertNotEqual(bad_sd.returncode, 0)
+        self.assertIn('between 4 and 15', bad_sd.stderr)
+
+        r_hw = self.run_helper(['generate', 'auto length', '--model', 'happywan', '--duration', '-1'], env)
+        self.assertEqual(r_hw.returncode, 0, r_hw.stderr)
+        self.assertEqual(bodies[1][1]['duration'], -1)
+        self.assertEqual(bodies[1][1]['resolution'], '720p')
+
+        bad_hw_extend = self.run_helper(['generate', 'extend clip', '--model', 'happywan-prime', '--extend-video', 'https://cdn.example/a.mp4'], env)
+        self.assertNotEqual(bad_hw_extend.returncode, 0)
+        self.assertIn('does not support --extend-video', bad_hw_extend.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
