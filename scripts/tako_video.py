@@ -180,11 +180,20 @@ def is_google_flow_model(model):
     return model.strip().lower().startswith('omni-1.2')
 
 
+def is_seedance_model(model):
+    return 'seedance' in model.strip().lower()
+
+
+def is_happywan_model(model):
+    return model.strip().lower().startswith('happywan')
+
+
 def resolved_model_options(args):
     model = MODEL_ALIASES.get(args.model, args.model)
     flow_model = is_google_flow_model(model)
+    seedance_or_happywan = is_seedance_model(model) or is_happywan_model(model)
     duration = args.duration if args.duration is not None else (8 if flow_model else 5)
-    resolution = args.resolution if args.resolution is not None else ('720p' if flow_model else '480p')
+    resolution = args.resolution if args.resolution is not None else ('720p' if (flow_model or seedance_or_happywan) else '480p')
     return model, duration, resolution
 
 
@@ -303,7 +312,9 @@ def main():
         mode = task_mode(args)
         model, duration, _ = resolved_model_options(args)
         flow_model = is_google_flow_model(model)
-        if flow_model and mode != 'generate':
+        seedance_model = is_seedance_model(model)
+        happywan_model = is_happywan_model(model)
+        if (flow_model or seedance_model or happywan_model) and mode != 'generate':
             parser.error(f'{model} does not support --{mode}-video')
         if mode == 'extend':
             if not 2 <= duration <= 10:
@@ -311,6 +322,12 @@ def main():
         elif flow_model:
             if not 3 <= duration <= 15:
                 parser.error('--duration must be between 3 and 15 seconds for ' + model)
+        elif seedance_model:
+            if not 4 <= duration <= 15:
+                parser.error('--duration must be between 4 and 15 seconds for ' + model)
+        elif happywan_model:
+            if duration != -1 and not 2 <= duration <= 45:
+                parser.error('--duration must be -1 or between 2 and 45 seconds for ' + model)
         elif not 1 <= duration <= 15:
             parser.error('--duration must be between 1 and 15 seconds')
         if flow_model and len(args.ref_image) > 5:
