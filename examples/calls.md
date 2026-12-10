@@ -8,17 +8,27 @@
 
 ```bash
 ./scripts/tako-image.sh generate "暖色陶瓷马克杯的产品摄影，奶油色背景，清晨侧光，无文字" \
-  --model gpt-image-2 --out response.json --save-image output/mug.png
+  --model gpt-image-2.5-sunburst --out response.json --save-image output/mug.png
 ```
 
 交付响应 JSON 和可打开的图片；扩展名按实际格式保存。提示词可直接从[产品、花园、森林例子](../references/images.md#看效果三个生图例子与一次改图)替换。
+
+## 多模型并行对比
+
+```bash
+./scripts/tako-image.sh generate "暖色陶瓷马克杯的产品摄影，奶油色背景，清晨侧光，无文字" \
+  --models gpt-image-2.5-sunburst,nano-banana-2.1 --save-image output/mug.png
+# → output/mug-gpt-image-2.5-sunburst.png、output/mug-nano-banana-2.1.png
+```
+
+每个模型单独计费、互不影响；汇总 JSON 会列出每个模型的成败与保存路径，失败不自动重试。详见[多模型并行对比](../references/images.md#多模型并行对比)。
 
 ## 单参考图改色
 
 ```bash
 ./scripts/tako-image.sh edit output/mug.png \
   "只把杯子改成深青绿，保留杯子形状、背景、构图和光线" \
-  --model gpt-image-2 --out edited-response.json --save-image output/teal-mug.png
+  --model gpt-image-2.5-sunburst --out edited-response.json --save-image output/teal-mug.png
 ```
 
 输入文件路径要使用前一步实际保存的文件。Gemini 或 Grok 单图编辑可以更换模型，helper 会选择对应协议。

@@ -1,6 +1,6 @@
 # 07 — 图片生成与改图
 
-用同一把 Tako 用户 API Key，可以生成新图片，也可以上传参考图要求修改。第一次使用建议选择 `gpt-image-2`，先生成一张图片，再试改图。图片请求会消耗账户或订阅额度。
+用同一把 Tako 用户 API Key，可以生成新图片，也可以上传参考图要求修改。第一次使用建议选择默认的 `gpt-image-2.5-sunburst`，先生成一张图片，再试改图；想做风格对比时，可以用 `--models` 一次并行出 2–3 张。图片请求会消耗账户或订阅额度。
 
 也可以直接打开 [Tako 游乐场](https://tako.shiroha.tech/playground)，切换到图片页，点击样例填入模型和完整提示词。改图样例会自动载入原图，生图样例会清除先前的参考图；可以继续修改提示词，点击“生成”才发起计费请求。模型不可用时，请选择有相应模型权限的分组。
 
@@ -23,9 +23,9 @@ export TAKO_BASE_URL="https://tako.shiroha.tech"
 
 | 模型 | 生成图片 | 改图的推荐入口 | 返回图片 |
 | --- | --- | --- | --- |
-| `gpt-image-2` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传文件 | `data[].b64_json` |
+| `gpt-image-2.5-sunburst` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传文件 | `data[].b64_json` |
+| `gpt-image-2` | 同上 | 同上 | 同上 |
 | `gpt-image-2.5-flare` | 同上 | 同上 | 同上 |
-| `gpt-image-2.5-sunburst` | 同上 | 同上 | 同上 |
 | `gemini-3.1-flash-image` | Images API 或原生 `generateContent` | 原生 `generateContent` + `inlineData` | 原生为 `candidates[].content.parts[].inlineData` |
 | `gemini-3-pro-image` | 同上 | 同上 | 同上 |
 | `grok-imagine-image-quality` | `/v1/images/generations` | `/v1/images/edits`，JSON `images[].image_url` | 请求 `response_format=b64_json` |
@@ -145,6 +145,23 @@ cd tako-skill
   --save-image output/forest-cabin.png
 ```
 
+## 多模型并行对比
+
+默认只出一个模型。想做创意对比、又没指定唯一模型时，可以一次让多个模型并行出图，再横向挑选：
+
+```bash
+./scripts/tako-image.sh generate "白色桌面上的红苹果，简洁摄影，无文字" \
+  --models gpt-image-2.5-sunburst,nano-banana-2.1 --save-image output/apple.png
+```
+
+- `--models` 接收 2–4 个模型（逗号分隔，自动去重）；`--model` 与 `--models` 互斥。
+- 每个模型各发一次计费请求，彼此独立；某个模型失败不会影响其他模型的结果，也不会自动重试。
+- 文件名自动带模型标识：上面会得到 `output/apple-gpt-image-2.5-sunburst.png` 与 `output/apple-nano-banana-2.1.png`，不会互相覆盖。
+- 命令结束时输出一份汇总 JSON（`succeeded` / `failed` / `results`），逐项列出模型名、是否成功、保存路径或错误；全部失败时退出码非 0。
+- 只用单个 `--model` 或都不传时，仍是原来的单图行为，默认走 `gpt-image-2.5-sunburst`。
+
+MCP 的 `tako_generate_image` 同样支持 `models: ["gpt-image-2.5-sunburst", "nano-banana-2.1"]`（上限 4 个）。引导助手时先说清楚会并行出几张图，避免无谓消耗额度。
+
 ## 直接调用：生成图片
 
 ```bash
@@ -152,7 +169,7 @@ curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/images/generations" 
   -H "Authorization: Bearer $TAKO_API_KEY" \
   -H "Content-Type: application/json" \
   --output response.json \
-  -d '{"model":"gpt-image-2","prompt":"白色桌面上的红苹果，无文字","n":1,"response_format":"b64_json"}'
+  -d '{"model":"gpt-image-2.5-sunburst","prompt":"白色桌面上的红苹果，无文字","n":1,"response_format":"b64_json"}'
 ```
 
 成功响应示意：
@@ -187,7 +204,7 @@ PY
 curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/images/edits" \
   -H "Authorization: Bearer $TAKO_API_KEY" \
   --output edited-response.json \
-  -F "model=gpt-image-2" \
+  -F "model=gpt-image-2.5-sunburst" \
   -F "prompt=只把红苹果改成绿色，保持其他内容不变" \
   -F "n=1" \
   -F "response_format=b64_json" \

@@ -77,7 +77,7 @@ git pull --ff-only
 
 ```bash
 ./scripts/tako-image.sh generate "白色桌面上的红苹果，简洁摄影，无文字" \
-  --model gpt-image-2 --out response.json --save-image output/apple.png
+  --model gpt-image-2.5-sunburst --out response.json --save-image output/apple.png
 ```
 
 成功时会保存 `response.json`，并输出 `Saved image: output/apple.png` 等实际路径。扩展名以返回图片格式为准。打开图片检查后再使用；已有输出文件不会被覆盖，再次生成要换一个保存路径。
@@ -85,7 +85,7 @@ git pull --ff-only
 若通过 AI 助手使用，可以发：
 
 ```text
-使用 tako-skill，生成一张白色桌面上的红苹果图片，使用 gpt-image-2。
+使用 tako-skill，生成一张白色桌面上的红苹果图片，使用 gpt-image-2.5-sunburst。
 保存响应 JSON 和图片，打开确认后把图片给我，不要打印 API Key。
 ```
 
