@@ -5,7 +5,7 @@ Tako 会持续上线新模型并调整价格。**不要硬背静态文档里的�
 - 最新全部模型与能力分类（`image` / `video` / `music` / `tts` / `asr` / `search` / `systemone` / `chat`）
 - 中文模型简介与能力标签
 - 服务端实时换算的人民币参考价（`¥1 = 3 内部$`）、低于官价模型的官方折扣对比（如 `doubao-seedance-2.0-mini` 官方 4.4 折、`-fast` 5 折、`2.0` 7.5 折）及关键请求参数提示
-- 实时启用的搜索来源列表（`search_providers`，如 `workbuddy`、`deepseek`、`google`、`grok`、`grok_x`、`kiro` 等）
+- 实时启用的搜索来源列表（`search_providers`，如 `tencent`、`aws`、`deepseek`、`google`、`grok`、`grok_x` 等）
 - 每个模型对应的**模型广场直达链接**及可直接复制执行的纯 `curl` 示例
 
 ## 1. 纯 HTTP `curl` 动态发现（零依赖）

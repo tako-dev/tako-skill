@@ -82,7 +82,7 @@ Read the relevant reference before constructing the request; load other referenc
 # Discover currently enabled search providers (live from API, zero key required)
 curl -fsS "$TAKO_BASE_URL/api/catalog?capability=search&format=text"
 
-# Billed web search (omit provider for auto/aggregate, or pass e.g. deepseek|google|grok|grok_x|workbuddy|kiro)
+# Billed web search (omit provider for auto/aggregate, or pass e.g. tencent|aws|deepseek|google|grok|grok_x)
 curl -fsS "$TAKO_BASE_URL/v1/search" \
   -H "Authorization: Bearer $TAKO_API_KEY" -H "Content-Type: application/json" \
   -d '{"query":"capital of Japan","count":5}'

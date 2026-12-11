@@ -7,7 +7,7 @@ usage() {
   cat <<'EOF'
 Usage: tako-search.sh <query> [--provider <name>] [--count N]
 
-Optional --provider values: auto (default), workbuddy, deepseek, google, grok, grok_x, kiro, xiaomi, groq.
+Optional --provider values: auto (default), tencent (腾讯), aws (亚马逊), deepseek, google, grok, grok_x, xiaomi, groq.
 Discover live enabled providers via: ./scripts/tako-catalog.sh list --capability search
 
 Requires TAKO_API_KEY. Optional TAKO_BASE_URL (default https://tako.shiroha.tech).

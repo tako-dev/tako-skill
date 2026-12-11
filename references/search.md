@@ -12,7 +12,7 @@ curl -fsS "$TAKO_BASE_URL/api/catalog?capability=search&format=text"
 # 或纯 Bash 脚本：./scripts/tako-catalog.sh list --capability search
 ```
 
-JSON 响应顶层的 `search_providers` 数组及 `web_search.params` 也会动态列出当前所有启用来源（如 `workbuddy`、`deepseek`、`google`、`grok`、`grok_x`、`kiro` 等）。
+JSON 响应顶层的 `search_providers` 数组及 `web_search.params` 也会动态列出当前所有启用来源（如 `tencent`、`aws`、`deepseek`、`google`、`grok`、`grok_x` 等）。
 
 ## 2. 纯 HTTP `curl` 直接搜索（零依赖）
 
@@ -23,7 +23,7 @@ curl --fail-with-body -sS --max-time 60 "$TAKO_BASE_URL/v1/search" \
   -H "Content-Type: application/json" \
   -d '{"query":"capital of Japan","count":5}'
 
-# 指定特定来源（例如 deepseek / google / grok / grok_x / workbuddy / kiro）
+# 指定特定来源（例如 deepseek / google / tencent / aws / grok / grok_x）
 curl --fail-with-body -sS --max-time 60 "$TAKO_BASE_URL/v1/search" \
   -H "Authorization: Bearer $TAKO_API_KEY" \
   -H "Content-Type: application/json" \
@@ -47,7 +47,7 @@ curl --fail-with-body -sS --max-time 60 "$TAKO_BASE_URL/v1/search" \
 | --- | --- | --- |
 | `query` | 是 | 非空查询文本 |
 | `count` | 否 | 默认 5，最多 20 |
-| `provider` | 否 | 省略或 `"auto"` 时按优先级智能路由（或在控制台启用多源聚合 `aggregate` 并发合并）；显式指定可选：`workbuddy`、`deepseek`、`google`（别名 `gemini`）、`grok`、`grok_x`（X/Twitter 搜索）、`kiro`、`xiaomi`（别名 `mimo`）、`groq`。实际启用列表以 `GET /api/catalog?capability=search&format=text` 为准（`kab` 已下线）。 |
+| `provider` | 否 | 省略或 `"auto"` 时按优先级智能路由（或在控制台启用多源聚合 `aggregate` 并发合并）；显式指定可选：`tencent`（腾讯）、`aws`（亚马逊）、`deepseek`、`google`（别名 `gemini`）、`grok`、`grok_x`（X/Twitter 搜索）、`xiaomi`（别名 `mimo`）、`groq`。实际启用列表以 `GET /api/catalog?capability=search&format=text` 为准（`kab` 已下线）。 |
 
 ## 4. 读取结果
 
