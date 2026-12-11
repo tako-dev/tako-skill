@@ -231,6 +231,83 @@ class ImageHelperContract(unittest.TestCase):
         finally:
             server.shutdown(); server.server_close(); thread.join()
 
+    def test_seedream_multi_ref_advanced_flags_and_mask(self):
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                received.append((self.path, dict(self.headers), body))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({'data': [{'b64_json': base64.b64encode(PNG).decode()}]}).encode())
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'r1.png').write_bytes(PNG)
+                (root / 'r2.png').write_bytes(PNG)
+                (root / 'mask.png').write_bytes(PNG)
+                env = dict(os.environ, TAKO_API_KEY='test-user-key', TAKO_BASE_URL=f'http://127.0.0.1:{server.server_port}')
+
+                # 1. Multi-reference edit with Seedream 5.5 + advanced params
+                run1 = subprocess.run([
+                    'python3', str(SCRIPT), 'edit',
+                    'merge @image1 and @image2 with transparent bg',
+                    '--image', str(root / 'r1.png'),
+                    '--image', str(root / 'r2.png'),
+                    '--model', 'doubao-seedream-5.5',
+                    '--size', '2K',
+                    '--background', 'transparent',
+                    '--output-format', 'png',
+                    '--no-watermark',
+                    '--seed', '42108',
+                    '--guidance-scale', '5.5',
+                    '--extra-json', '{"sequential_image_generation":"disabled"}',
+                    '--save-image', str(root / 'out1.png'),
+                ], env=env, capture_output=True, text=True)
+                self.assertEqual(run1.returncode, 0, run1.stderr)
+                path1, hdr1, body1 = received[-1]
+                self.assertEqual(path1, '/v1/images/edits')
+                self.assertIn('multipart/form-data', hdr1['Content-Type'])
+                self.assertEqual(body1.count(b'name="image[]"'), 2)
+                self.assertIn(b'name="background"\r\n\r\ntransparent', body1)
+                self.assertIn(b'name="output_format"\r\n\r\npng', body1)
+                self.assertIn(b'name="watermark"\r\n\r\nfalse', body1)
+                self.assertIn(b'name="seed"\r\n\r\n42108', body1)
+                self.assertIn(b'name="guidance_scale"\r\n\r\n5.5', body1)
+                self.assertIn(b'name="sequential_image_generation"\r\n\r\ndisabled', body1)
+
+                # 2. Single-ref inpaint with --mask and --quality
+                run2 = subprocess.run([
+                    'python3', str(SCRIPT), 'edit', str(root / 'r1.png'),
+                    'change color only',
+                    '--mask', str(root / 'mask.png'),
+                    '--model', 'gpt-image-2',
+                    '--quality', 'high',
+                    '--save-image', str(root / 'out2.png'),
+                ], env=env, capture_output=True, text=True)
+                self.assertEqual(run2.returncode, 0, run2.stderr)
+                _, _, body2 = received[-1]
+                self.assertIn(b'name="image";', body2)
+                self.assertIn(b'name="mask";', body2)
+                self.assertIn(b'name="quality"\r\n\r\nhigh', body2)
+
+                # 3. Mask without reference image fails before request
+                run3 = subprocess.run([
+                    'python3', str(SCRIPT), 'generate', 'draw',
+                    '--mask', str(root / 'mask.png'),
+                ], env=env, capture_output=True, text=True)
+                self.assertEqual(run3.returncode, 2)
+        finally:
+            server.shutdown(); server.server_close(); thread.join()
+
 
 if __name__ == '__main__':
     unittest.main()
