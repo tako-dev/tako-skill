@@ -1,50 +1,91 @@
-# 01 — 动态发现模型、介绍与实时价格（Catalog）
+# 01 — 动态模型目录与模型广场（Pure `curl` + Catalog API）
 
-Tako 会持续上线新模型并调整价格。**不要硬背静态文档里的模型名或单价**——选型、查看某个模型支不支持某个参数、或向用户介绍可用能力时，直接调用 `scripts/tako-catalog.sh` 从线上公开目录接口实时获取。
+Tako 会持续上线新模型并调整价格。**不要硬背静态文档里的模型名或单价**，也**不要求用户安装 Node 或 Python** —— 任何客户端或助手只需一条纯 HTTP `curl` 调用 `GET $TAKO_BASE_URL/api/catalog`，即可从线上公开目录实时获取：
 
-## 数据源与隐私设计
+- 最新全部模型与能力分类（`image` / `video` / `music` / `tts` / `asr` / `search` / `systemone` / `chat`）
+- 中文模型简介与能力标签
+- 服务端实时换算的人民币参考价（`¥1 = 3 内部$`）与关键请求参数提示
+- 每个模型对应的**模型广场直达链接**及可直接复制执行的纯 `curl` 示例
 
-- **主数据源**：`GET $TAKO_BASE_URL/api/catalog`（公开免鉴权，仅返回公开模型、中文介绍、能力分类、支持端点、可用分组、计费参数 Schema 与参考费率，不包含任何内部上游或渠道信息）。
-- **自动回退**：若目标网关尚未提供 `/api/catalog`，helper 会自动回退请求 `GET $TAKO_BASE_URL/api/pricing`，并在客户端剥离无关内部字段后统一格式化输出。
-- **个人权限过滤（`--mine`）**：传入 `--mine` 时（需要配置 `TAKO_API_KEY`），额外请求 `GET $TAKO_BASE_URL/v1/models`，只展示当前 Key 有权限调用的模型。（注意：`jev-latest` / `clef` 等 System One 决策模型通常不在 `/v1/models` 列表中。）
-- **本地缓存**：目录响应默认在本地缓存 5 分钟（`${XDG_CACHE_HOME:-~/.cache}/tako-skill/`），传入 `--refresh` 可强制立即拉取最新清单。
-
-## 常用命令
+## 1. 纯 HTTP `curl` 动态发现（零依赖）
 
 ```bash
-# 1) 全站 8 大能力总览（模型数量、对应脚本与最新代表模型）
-./scripts/tako-catalog.sh summary
+BASE="${TAKO_BASE_URL:-https://tako.shiroha.tech}"
 
-# 2) 按能力查看所有在线模型、中文介绍、计费参数 Schema 与实时人民币单价
-./scripts/tako-catalog.sh list --capability image
-./scripts/tako-catalog.sh list --capability video
-./scripts/tako-catalog.sh list --capability music
+# 1) 全站 8 大能力总览 + 模型广场 / 帕累托 / 榜单 / 游乐场链接 + 最新代表模型（免 Key）
+curl -fsS "$BASE/api/catalog?format=text"
+
+# 2) 按能力查看全量在线模型、人民币价格、参数提示与模型广场链接
+curl -fsS "$BASE/api/catalog?capability=image&format=text"
+curl -fsS "$BASE/api/catalog?capability=video&format=text"
+curl -fsS "$BASE/api/catalog?capability=music&format=text"
 
 # 3) 按关键词搜索任意模型
-./scripts/tako-catalog.sh list --query seedream
-./scripts/tako-catalog.sh list --query happywan
+curl -fsS "$BASE/api/catalog?q=seedream&format=text"
+curl -fsS "$BASE/api/catalog?q=happywan&format=text"
 
-# 4) 只列出当前 TAKO_API_KEY 有权调用的模型
-./scripts/tako-catalog.sh list --capability image --mine
+# 4) 查询单个模型的完整档案、模型广场直达链接与纯 curl 调用示例
+curl -fsS "$BASE/api/catalog?model=doubao-seedream-5.5&format=text"
+curl -fsS "$BASE/api/catalog?model=doubao-seedance-2.0&format=text"
 
-# 5) 查看单个模型的完整档案与开箱即用命令
-./scripts/tako-catalog.sh info doubao-seedream-5.5
-./scripts/tako-catalog.sh info doubao-seedance-2.0
-./scripts/tako-catalog.sh info happywan-prime
+# 5) 获取结构化 JSON（默认不带 format=text 即返回 JSON；也可加 &limit=10）
+curl -fsS "$BASE/api/catalog?capability=image"
 
-# 6) 给程序或 Agent 读取的结构化 JSON
-./scripts/tako-catalog.sh list --capability video --json --refresh
+# 6) 查询当前 API Key 授权可用的模型 ID（需要 TAKO_API_KEY）
+curl -fsS -H "Authorization: Bearer $TAKO_API_KEY" "$BASE/v1/models"
 ```
 
-## 8 大能力分类
+### Query 参数说明
 
-| 分类 (`--capability`) | 说明 | 对应脚本 / 接口 |
+| 参数 | 含义 | 示例 |
 | --- | --- | --- |
-| `image` | 图像生成、多参考图编辑与 Mask 重绘 | `scripts/tako-image.sh` |
-| `video` | 文生视频、首尾帧、多参考图与音画同步 | `scripts/tako-video.sh` |
-| `music` | AI 音乐创作、翻唱、续写与分轨 | `scripts/tako-audio.sh music` |
-| `tts` | 语音合成、情绪指令与声音克隆 | `scripts/tako-audio.sh tts` |
-| `asr` | 多语种语音转写 | `scripts/tako-audio.sh asr` |
-| `search` | 实时联网搜索与引用来源 | `scripts/tako-search.sh` |
-| `systemone` | Choice / Score / Noul 结构化决策 | `scripts/tako-systemone.sh` |
-| `chat` | 对话、编码、视觉理解与深度推理 | `scripts/tako-consult.sh` / `/v1/chat/completions` |
+| `format` | 输出格式：`json`（默认）或 `text` / `md`（也支持请求头 `Accept: text/plain`） | `?format=text` |
+| `capability` / `cap` | 按能力筛选：`image` \| `video` \| `music` \| `tts` \| `asr` \| `search` \| `systemone` \| `chat` | `?capability=video&format=text` |
+| `q` | 对模型 ID、厂商、简介、标签做不区分大小写子串搜索 | `?q=seedance&format=text` |
+| `model` | 精确匹配单个模型详情；不存在时返回 HTTP `404` | `?model=doubao-seedream-5.5&format=text` |
+| `limit` | 限制列表返回条数（正整数） | `?capability=chat&limit=10&format=text` |
+
+## 2. 纯 Bash 包装脚本（`tako-catalog.sh`，零 Python/Node）
+
+`scripts/tako-catalog.sh` 内部完全使用 `bash` + `curl` 实现（仅当请求更老版本且无 `/api/catalog` 的旧网关时，才可选回退 `tako_catalog.py`）：
+
+```bash
+./scripts/tako-catalog.sh summary
+./scripts/tako-catalog.sh list --capability image
+./scripts/tako-catalog.sh list --search seedance --limit 5
+./scripts/tako-catalog.sh info doubao-seedream-5.5
+./scripts/tako-catalog.sh list --mine                  # 直接调 GET /v1/models
+./scripts/tako-catalog.sh plaza                          # 打印模型广场及站点全部入口
+./scripts/tako-catalog.sh plaza image                    # 生成能力筛选链接 /pricing?caps=image
+./scripts/tako-catalog.sh plaza doubao-seedream-5.5      # 生成单模型广场直达链接
+```
+
+## 3. 模型广场与站点核心链接
+
+| 站点入口 | URL 模式 | 说明 |
+| --- | --- | --- |
+| **模型广场（总览）** | `https://tako.shiroha.tech/pricing` | 卡片/表格对比全站模型、中文介绍、按量/按次人民币单价 |
+| **按能力筛选** | `/pricing?caps=image` · `/pricing?caps=video` · `/pricing?caps=audio` · `/pricing?caps=chat` | 直达对应能力分类列表 |
+| **按关键词搜索** | `/pricing?q=<关键词>` | 检索模型家族或能力标签 |
+| **单模型详情页** | `/pricing/<model_id>` | 查看完整动态计费阶梯、端点与适用分组 |
+| **帕累托前沿** | `/pricing/pareto` | 性价比与性能边界分析 |
+| **模型榜单** | `/rankings` | 平台热门与高频调用排行 |
+| **在线游乐场** | `/playground` | 在线可视调试平台 |
+| **官方文档 / Switch** | `/docs` · `/tako-switch` | 文档中心与桌面 MCP 一键接入 |
+
+## 4. 8 大能力分类速查
+
+| 分类 (`capability`) | 说明 | 纯 `curl` 主端点 | 模型广场筛选 |
+| --- | --- | --- | --- |
+| `image` | 图像生成、多参考图编辑与 Mask 重绘 | `POST /v1/images/generations`, `/v1/images/edits` | `/pricing?caps=image` |
+| `video` | 文生视频、首尾帧、多参考图与音画同步 | `POST /v1/videos/generations`, `/edits`, `/extensions` | `/pricing?caps=video` |
+| `music` | AI 音乐创作、翻唱、续写与分轨 | `POST /v1/flow/music/generations` | `/pricing?q=lyria` |
+| `tts` | 语音合成、情绪指令与声音克隆 | `POST /v1/audio/speech` | `/pricing?caps=audio` |
+| `asr` | 多语种语音转写 | `POST /v1/audio/transcriptions` | `/pricing?caps=audio` |
+| `search` | 实时联网搜索与引用来源 | `POST /v1/search` | `/pricing?q=web_search` |
+| `systemone` | Choice / Score / Noul 结构化决策 | `POST /v1/systemone` | `/pricing?q=jev` |
+| `chat` | 对话、编码、视觉理解与深度推理 | `POST /v1/chat/completions` | `/pricing?caps=chat` |
+
+## 5. 隐私与安全设计
+
+`/api/catalog` 为公开脱敏目录，仅暴露模型公开字段、简介、能力分类、人民币费率汇总与模型广场链接，**严禁也不包含任何内部渠道名、渠道 ID、内部插件密钥或上游品牌标识**。

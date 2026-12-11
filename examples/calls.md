@@ -4,18 +4,21 @@
 
 [返回首页](../README.md) · [动态模型目录](../references/catalog.md) · [图片示例](../references/images.md) · [视频生成](../references/video.md) · [冰糖语音](../references/audio.md) · [外脑会诊](../references/consult.md)
 
-## 动态发现模型与实时人民币价格
+## 动态发现模型与实时人民币价格（纯 `curl` 零依赖）
 
 ```bash
-# 查看 8 大能力总览与代表模型
-./scripts/tako-catalog.sh summary
+# 纯 curl 直接查询（无需 Node / Python / jq）
+curl -fsS "$TAKO_BASE_URL/api/catalog?format=text"
+curl -fsS "$TAKO_BASE_URL/api/catalog?capability=image&format=text"
+curl -fsS "$TAKO_BASE_URL/api/catalog?capability=video&format=text"
+curl -fsS "$TAKO_BASE_URL/api/catalog?model=doubao-seedream-5.5&format=text"
 
-# 查看当前可用图片 / 视频模型、中文介绍与实时人民币单价
+# 或纯 Bash 包装脚本 + 模型广场链接生成
+./scripts/tako-catalog.sh summary
 ./scripts/tako-catalog.sh list --capability image
 ./scripts/tako-catalog.sh list --capability video
-
-# 查看单个模型的详细档案与调用示例（传 --mine 可按当前 Key 权限过滤）
 ./scripts/tako-catalog.sh info doubao-seedream-5.5
+./scripts/tako-catalog.sh plaza doubao-seedream-5.5
 ```
 
 ## 生成图片并保存（含 Seedream 5.5 透明底与 Wan 2.6）

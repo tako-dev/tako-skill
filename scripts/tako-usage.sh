@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Pure Bash + curl read-only quota and billing helper (zero Python / Node / jq dependency).
+
 usage() {
   cat <<'HELP'
 Usage: tako-usage.sh [token|billing]
 
-Reads usage without generating a request.
+Reads usage without generating a request (pure bash + curl, no Python/Node needed).
   token   current API token quota, model limits and expiry (default)
   billing user billing subscription and aggregate usage endpoints
 
@@ -31,24 +33,25 @@ fi
 
 base="${TAKO_BASE_URL:-https://tako.shiroha.tech}"
 base="${base%/}"
-auth=( -H "Authorization: Bearer ${TAKO_API_KEY}" -H "Accept: application/json" )
 
 if [[ "$mode" == "token" ]]; then
-  curl -fsS "${base}/api/usage/token/" "${auth[@]}"
+  curl -fsS --max-redirs 0 "${base}/api/usage/token/" \
+    -H "Authorization: Bearer ${TAKO_API_KEY}" \
+    -H "Accept: application/json"
   echo
   exit 0
 fi
 
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/tako-usage.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
-curl -fsS "${base}/v1/dashboard/billing/subscription" "${auth[@]}" >"$tmp_dir/subscription.json"
-curl -fsS "${base}/v1/dashboard/billing/usage" "${auth[@]}" >"$tmp_dir/usage.json"
-python3 - "$tmp_dir/subscription.json" "$tmp_dir/usage.json" <<'PY'
-import json
-import sys
-from pathlib import Path
 
-subscription = json.loads(Path(sys.argv[1]).read_text())
-usage = json.loads(Path(sys.argv[2]).read_text())
-print(json.dumps({"subscription": subscription, "usage": usage}, ensure_ascii=False, indent=2))
-PY
+curl -fsS --max-redirs 0 "${base}/v1/dashboard/billing/subscription" \
+  -H "Authorization: Bearer ${TAKO_API_KEY}" \
+  -H "Accept: application/json" >"$tmp_dir/subscription.json"
+curl -fsS --max-redirs 0 "${base}/v1/dashboard/billing/usage" \
+  -H "Authorization: Bearer ${TAKO_API_KEY}" \
+  -H "Accept: application/json" >"$tmp_dir/usage.json"
+
+sub_json="$(tr -d '\n\r' <"$tmp_dir/subscription.json")"
+use_json="$(tr -d '\n\r' <"$tmp_dir/usage.json")"
+printf '{"subscription": %s, "usage": %s}\n' "${sub_json:-null}" "${use_json:-null}"

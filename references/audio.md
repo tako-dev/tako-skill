@@ -26,9 +26,30 @@
 | ⚡ 灵动解说 | [voice-bingtang-lively.mp3](../assets/audio/voice-bingtang-lively.mp3) | “嗨！现在的演示已经不是冷冰冰的参数表啦，你可以直接左右拖动改图滑块，或者改一句词，马上体验现场真跑的效果！” | 见下方「2. 情绪与口吻指令控制」 |
 | 🌙 深夜电台 | [voice-bingtang-radio.mp3](../assets/audio/voice-bingtang-radio.mp3) | “深夜改完最后一行代码，窗外正下着细雨。把繁琐的配置留给本地网关，把专注留给你真正想创造的作品。” | 见下方「2. 情绪与口吻指令控制」 |
 
-## 最快方式：使用 `tako-audio.sh`
+## 调用方式：纯 HTTP `curl` 直连 或 `tako-audio.sh`
 
-需要 Git、Bash、Python 3（仅使用标准库，无需安装额外依赖）。在已配置 `TAKO_API_KEY` 的 Skill 根目录运行：
+先动态查看语音/音乐模型与最新人民币价格（模型广场：https://tako.shiroha.tech/pricing?caps=audio ）：
+
+```bash
+curl -fsS "$TAKO_BASE_URL/api/catalog?capability=tts&format=text"
+curl -fsS "$TAKO_BASE_URL/api/catalog?capability=music&format=text"
+```
+
+**零依赖方式（纯 `curl`，无需 Python / Node）**：
+
+```bash
+# 冰糖默认配音直出 MP3
+curl -fsS "$TAKO_BASE_URL/v1/audio/speech" \
+  -H "Authorization: Bearer $TAKO_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"mimo-v2.5-tts","input":"在 Tako Switch 一键挂载之后，一句话就能合成有温度的旁白。","voice":"冰糖","response_format":"mp3"}' \
+  -o output/bingtang-warm.mp3
+
+# ASR 语音转写
+curl -fsS "$TAKO_BASE_URL/v1/audio/transcriptions" \
+  -H "Authorization: Bearer $TAKO_API_KEY" -F "model=speech_asr" -F "file=@output/bingtang-warm.mp3"
+```
+
+**可选便利脚本（若已装 Python 3，提供指令模式自动切换、声音克隆编码与 Lyria 分轨下载）**：
 
 ### 1. 冰糖默认配音（`mimo-v2.5-tts`）
 

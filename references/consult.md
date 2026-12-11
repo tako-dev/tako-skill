@@ -20,9 +20,12 @@ Tako 提供两套互补的「外脑」能力：一套负责**开放式深度架�
 2. **主模型陷入局部最优或自说自话时**：需要另一个前沿模型独立挑刺、质疑前提假设。
 3. **跨模块重构 / 故障根因排查**：结合日志与源码片段（`--context-file`）快速定位边界隐患。
 
-## 最快方式：使用 `tako-consult.sh`
+## 使用方式（纯 `curl` 直连 或 `tako-consult.sh`）
 
-需要 Git、Bash、Python 3（仅用标准库）。在已配置 `TAKO_API_KEY` 的 Skill 根目录执行：
+先用 `curl -fsS "$TAKO_BASE_URL/api/catalog?capability=chat&format=text"` 查看模型广场的最新对话/推理模型与 1M tokens 人民币单价（网页端：[帕累托前沿](https://tako.shiroha.tech/pricing/pareto) · [模型广场](https://tako.shiroha.tech/pricing)）。
+
+- **纯 `curl`（零依赖）**：直接使用文末 `curl` 调用 `POST $TAKO_BASE_URL/v1/chat/completions`。
+- **可选便利脚本（若环境已装 Python 3）**：在已配置 `TAKO_API_KEY` 的 Skill 根目录执行：
 
 ```bash
 ./scripts/tako-consult.sh "<question>" \
