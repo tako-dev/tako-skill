@@ -19,13 +19,14 @@ export TAKO_BASE_URL="https://tako.shiroha.tech"
 
 ## 选择模型和接口
 
-在挑选模型或查看实时价格与可用分组前，建议先运行动态目录命令（自动拉取最新上线模型）：
+在挑选模型或查看实时价格与可用分组前，建议直接用纯 `curl` 或 `tako-catalog.sh` 从公开目录实时拉取（无需 Python/Node）：
 
 ```bash
-./scripts/tako-catalog.sh list --capability image
+curl -fsS "$TAKO_BASE_URL/api/catalog?capability=image&format=text"
+# 或纯 Bash 脚本：./scripts/tako-catalog.sh list --capability image
 ```
 
-以下为常见主力图像模型的能力对比，你的实际可用模型与实时人民币单价以 `./scripts/tako-catalog.sh` 与控制台模型广场为准：
+在线浏览模型广场（[全部模型](https://tako.shiroha.tech/pricing?caps=image) · [帕累托前沿](https://tako.shiroha.tech/pricing/pareto) · [游乐场](https://tako.shiroha.tech/playground)），以下为常见主力图像模型的能力对比，实际可用模型与实时人民币单价以线上目录为准：
 
 | 模型 | 生成图片 | 改图与多图推荐入口 | 特色参数与返回值 |
 | --- | --- | --- | --- |
@@ -44,9 +45,26 @@ export TAKO_BASE_URL="https://tako.shiroha.tech"
 - Grok 当前上游 multipart 改图会忽略 `response_format`，使用 helper 时它会自动转走 JSON `images[]` 保证返回可解码图片（若同时传 `--mask` 则走 multipart）。
 - 对尚未单独列出说明的新模型，可直接通过 `--extra-json '{"key":"value"}'` 透传模型专属字段，无需修改脚本。
 
-## 最快方式：使用 Tako Skill helper
+## 调用方式：纯 HTTP `curl` 直连 或 `tako-image.sh`
 
-需要 Git、Bash、Python 3。helper 使用 Python 标准库，不需要安装 OpenAI SDK。
+**零依赖方式（纯 `curl`，无需 Python / Node）**：
+
+```bash
+# 1) 文生图（Seedream 5.5 2K 透明底 PNG）
+curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/images/generations" \
+  -H "Authorization: Bearer $TAKO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"doubao-seedream-5.5","prompt":"白色桌面上的红苹果，简洁摄影，无文字","size":"2K","background":"transparent","output_format":"png","watermark":false}'
+
+# 2) 多参考图编辑（无需 Python，直接 multipart 上传）
+curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/images/edits" \
+  -H "Authorization: Bearer $TAKO_API_KEY" \
+  -F "model=doubao-seedream-5.5" \
+  -F "prompt=只把苹果改成绿色，保持位置、形状、桌面和光照不变" \
+  -F "image[]=@output/apple.png"
+```
+
+**可选便利脚本（若本地已安装 Python 3，可自动解码 `b64_json` 与安全下载图片）**：
 
 ```bash
 git clone https://github.com/tako-dev/tako-skill.git

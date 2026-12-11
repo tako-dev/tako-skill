@@ -52,9 +52,9 @@ npx skills update tako-skill -g
 
 项目副本用 `npx skills update tako-skill -p`。以上命令来自 [skills 安装器文档](https://github.com/vercel-labs/skills#skills-update)；使用 Bun 时把 `npx` 换成 `bunx`。刷新助手的 Skill 列表或重启会话，使其读取更新。
 
-### 直接克隆并使用 helper
+### 直接克隆并纯 `curl` 调用
 
-需要 Git、Bash、Python 3、curl；不需要安装 Python 第三方包或 OpenAI SDK：
+只需要 `curl` 与 `bash`（无需安装 Node、Python 第三方库或 SDK；若要使用 `tako-image.sh` / `tako-video.sh` 等多图解码便利脚本则需 Python 3）：
 
 ```bash
 git clone https://github.com/tako-dev/tako-skill.git
@@ -71,9 +71,17 @@ git pull --ff-only
 
 如果有本地修改导致拉取失败，先保留自己的修改再处理；不用覆盖或删除目录。
 
-## 2. 完成第一次生图
+## 2. 动态查模型（模型广场 + 纯 `curl`）并完成第一次调用
 
-先在这个终端配置前面的 Key，再运行：
+在线浏览模型广场：[https://tako.shiroha.tech/pricing](https://tako.shiroha.tech/pricing)（含 [帕累托前沿](https://tako.shiroha.tech/pricing/pareto)、[模型榜单](https://tako.shiroha.tech/rankings)、[游乐场](https://tako.shiroha.tech/playground)），或在终端用纯 `curl` 查询：
+
+```bash
+curl -fsS "$TAKO_BASE_URL/api/catalog?format=text"
+curl -fsS "$TAKO_BASE_URL/api/catalog?capability=image&format=text"
+# 或纯 Bash：./scripts/tako-catalog.sh summary
+```
+
+然后用纯 `curl` 或可选 helper 完成首次生图：
 
 ```bash
 ./scripts/tako-image.sh generate "白色桌面上的红苹果，简洁摄影，无文字" \

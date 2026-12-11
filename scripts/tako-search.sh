@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Pure Bash + curl web search helper (zero Python / Node / jq dependency).
+
 usage() {
   cat <<'EOF'
 Usage: tako-search.sh <query> [--provider groq|grok|grok_x] [--count N]
 
 Requires TAKO_API_KEY. Optional TAKO_BASE_URL (default https://tako.shiroha.tech).
+Zero Python/Node dependency: pure bash + awk + curl.
 EOF
+}
+
+json_escape() {
+  VAL="$1" awk 'BEGIN {
+    s = ENVIRON["VAL"]
+    gsub(/\\/, "\\\\", s)
+    gsub(/"/, "\\\"", s)
+    gsub(/\r/, "\\r", s)
+    gsub(/\t/, "\\t", s)
+    gsub(/\n/, "\\n", s)
+    printf "\"%s\"", s
+  }'
 }
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || $# -lt 1 ]]; then
@@ -30,7 +45,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --)
       shift
-      break
+      while [[ $# -gt 0 ]]; do
+        if [[ -n "$query" ]]; then
+          query+=" $1"
+        else
+          query="$1"
+        fi
+        shift
+      done
       ;;
     -*)
       echo "unknown flag: $1" >&2
@@ -48,6 +70,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -z "$query" ]]; then
+  echo "query is required" >&2
+  usage >&2
+  exit 2
+fi
+if [[ ! "$count" =~ ^[0-9]+$ || "$count" -le 0 ]]; then
+  echo "--count must be a positive integer: $count" >&2
+  exit 2
+fi
 if [[ -z "${TAKO_API_KEY:-}" ]]; then
   echo "TAKO_API_KEY is required" >&2
   exit 1
@@ -56,17 +87,15 @@ fi
 base="${TAKO_BASE_URL:-https://tako.shiroha.tech}"
 base="${base%/}"
 
-body=$(python3 - "$query" "$provider" "$count" <<'PY'
-import json, sys
-query, provider, count = sys.argv[1], sys.argv[2], int(sys.argv[3] or "5")
-payload = {"query": query, "count": count}
-if provider:
-    payload["provider"] = provider
-print(json.dumps(payload, ensure_ascii=False))
-PY
-)
+q_json="$(json_escape "$query")"
+if [[ -n "$provider" ]]; then
+  p_json="$(json_escape "$provider")"
+  body="{\"query\":${q_json},\"count\":${count},\"provider\":${p_json}}"
+else
+  body="{\"query\":${q_json},\"count\":${count}}"
+fi
 
-curl -sS "$base/v1/search" \
+curl -fsS --max-redirs 0 "$base/v1/search" \
   -H "Authorization: Bearer ${TAKO_API_KEY}" \
   -H "Content-Type: application/json" \
   -d "$body"

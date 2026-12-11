@@ -2,10 +2,11 @@
 
 用同一把 Tako 用户 API Key，即可调用在线视频模型：文生视频、图生视频、首尾帧插值（`--last-frame`）、多参考图一致性（`--ref-image`）、音画同步长视频、自然语言视频编辑（`--edit-video`）以及无缝续写（`--extend-video`）。视频任务是异步的：先提交拿到 task id，再轮询状态，最后下载 MP4。
 
-先用动态目录接口查看当前全部可用视频模型、分辨率、时长限制与人民币每秒单价：
+先用纯 `curl` 或 `tako-catalog.sh` 查看当前全部可用视频模型、分辨率、时长限制与人民币每秒单价（模型广场：https://tako.shiroha.tech/pricing?caps=video ）：
 
 ```bash
-./scripts/tako-catalog.sh list --capability video
+curl -fsS "$TAKO_BASE_URL/api/catalog?capability=video&format=text"
+# 或纯 Bash 脚本：./scripts/tako-catalog.sh list --capability video
 ```
 
 ## 准备 API Key
@@ -30,9 +31,26 @@ helper 默认使用 `grok-imagine-video-1.5`（画质与物理连贯性好，支
 - 参考图可以传本地文件（helper 编码为 `data:image/...;base64,...`）或公网 URL；参考图为可选，不传即为文生视频。
 - 视频生成排队与渲染耗时明显长于图片；helper 默认最长等待 20 分钟，可用 `--max-wait` 调整。
 
-## 最快方式：使用 Tako Skill helper
+## 调用方式：纯 HTTP `curl` 三步闭环 或 `tako-video.sh`
 
-需要 Git、Bash、Python 3。helper 只依赖 Python 标准库。
+**零依赖方式（纯 `curl` 提交 → 轮询 → 下载，无需 Python / Node）**：
+
+```bash
+# 1) 提交生成任务，从响应 JSON 读取 id
+curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/videos/generations" \
+  -H "Authorization: Bearer $TAKO_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"doubao-seedance-2.0-fast","prompt":"一颗红苹果在白色桌面上缓慢旋转，简洁摄影，无文字","duration":5,"resolution":"720p","aspect_ratio":"16:9"}'
+
+# 2) 轮询任务状态直到 completed / SUCCESS
+curl -fsS --max-time 60 "$TAKO_BASE_URL/v1/videos/{id}" \
+  -H "Authorization: Bearer $TAKO_API_KEY"
+
+# 3) 下载成片 MP4
+curl --fail-with-body -sSL --max-time 240 "$TAKO_BASE_URL/v1/videos/{id}/content" \
+  -H "Authorization: Bearer $TAKO_API_KEY" --output output/apple-clip.mp4
+```
+
+**可选便利脚本（若环境已装 Python 3，可自动轮询、多图 base64 编码与防凭据泄露下载）**：
 
 ```bash
 git clone https://github.com/tako-dev/tako-skill.git
