@@ -5,7 +5,10 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: tako-search.sh <query> [--provider groq|grok|grok_x] [--count N]
+Usage: tako-search.sh <query> [--provider <name>] [--count N]
+
+Optional --provider values: auto (default), tencent (腾讯), aws (亚马逊), deepseek, google, grok, grok_x, xiaomi, groq.
+Discover live enabled providers via: ./scripts/tako-catalog.sh list --capability search
 
 Requires TAKO_API_KEY. Optional TAKO_BASE_URL (default https://tako.shiroha.tech).
 Zero Python/Node dependency: pure bash + awk + curl.
