@@ -2,13 +2,37 @@
 
 先完成[安装和 Key 配置](../docs/getting-started.md)。下面命令从克隆仓库根目录运行；助手按自己的 Skill 安装目录解析脚本路径。
 
-[返回首页](../README.md) · [图片示例](../references/images.md) · [视频生成](../references/video.md) · [冰糖语音](../references/audio.md) · [外脑会诊](../references/consult.md)
+[返回首页](../README.md) · [动态模型目录](../references/catalog.md) · [图片示例](../references/images.md) · [视频生成](../references/video.md) · [冰糖语音](../references/audio.md) · [外脑会诊](../references/consult.md)
 
-## 生成图片并保存
+## 动态发现模型与实时人民币价格
 
 ```bash
+# 查看 8 大能力总览与代表模型
+./scripts/tako-catalog.sh summary
+
+# 查看当前可用图片 / 视频模型、中文介绍与实时人民币单价
+./scripts/tako-catalog.sh list --capability image
+./scripts/tako-catalog.sh list --capability video
+
+# 查看单个模型的详细档案与调用示例（传 --mine 可按当前 Key 权限过滤）
+./scripts/tako-catalog.sh info doubao-seedream-5.5
+```
+
+## 生成图片并保存（含 Seedream 5.5 透明底与 Wan 2.6）
+
+```bash
+# 1) 默认模型生图
 ./scripts/tako-image.sh generate "暖色陶瓷马克杯的产品摄影，奶油色背景，清晨侧光，无文字" \
   --model gpt-image-2.5-sunburst --out response.json --save-image output/mug.png
+
+# 2) doubao-seedream-5.5 原生 2K 透明底 PNG（无水印、固定 Seed）
+./scripts/tako-image.sh generate "极简奶油白陶瓷茶壶静物，无文字" \
+  --model doubao-seedream-5.5 --size 2K --background transparent --output-format png \
+  --no-watermark --seed 42108 --save-image output/teapot-transparent.png
+
+# 3) wan2.6-t2i 横屏文生图
+./scripts/tako-image.sh generate "北欧森林木屋晨雾湖面，自然光线" \
+  --model wan2.6-t2i --size 1792x1024 --save-image output/wan-cabin.png
 ```
 
 交付响应 JSON 和可打开的图片；扩展名按实际格式保存。提示词可直接从[产品、花园、森林例子](../references/images.md#看效果三个生图例子与一次改图)替换。
@@ -33,27 +57,39 @@
 
 输入文件路径要使用前一步实际保存的文件。Gemini 或 Grok 单图编辑可以更换模型，helper 会选择对应协议。
 
-## 多张参考图
-
-对助手说：
-
-```text
-使用 tako-skill，根据这两张参考图生成一张新图。
-保留第一张图的主体，采用第二张图的背景与配色，说明你使用了哪两份输入。
-按 Skill 的多参考图 API 示例调用，不要只取其中一张；保存并打开结果。
-```
-
-完整两图请求、输入资产和已验证模型见[多参考图例子](../references/images.md#直接调用多张参考图)。`tako-image.sh edit` 当前不是多文件命令。
-
-## 生成视频并保存
+## 多张参考图编辑与 Mask 局部重绘
 
 ```bash
-./scripts/tako-video.sh generate "暖色桌面上的苹果缓慢旋转，简洁摄影，无文字" \
-  --duration 5 --resolution 480p --aspect-ratio 16:9 \
-  --out video-task.json --save-video output/apple-clip.mp4
+# 1) 可重复传入 --image 做多图融合编辑（Seedream 5.5 最多支持 10 张）
+./scripts/tako-image.sh edit \
+  "将 @image1 的陶瓷杯自然放进 @image2 的晨光木桌前景，保留杯身纹理" \
+  --image assets/images/ceramic-mug.webp --image assets/images/forest-cabin.webp \
+  --model doubao-seedream-5.5 --size 2K --save-image output/composite.png
+
+# 2) 使用 PNG 蒙版（alpha=0 为重绘区）进行精准局部重绘
+./scripts/tako-image.sh edit output/mug.png \
+  "只把遮罩区域内的杯身改为深青色哑光釉面" \
+  --mask output/mug-mask.png --model gpt-image-2 --quality high \
+  --save-image output/inpainted-mug.png
 ```
 
-helper 会提交任务、轮询直到完成再下载 MP4；任务 JSON 先保存，超时可用 `status` 恢复。视频模型为 `grok-imagine-video-1.5`（画质与物理连贯性更好，支持 `1080p`）。图生视频加 `--image` 参考图（可选传）；`--last-frame` 锁尾帧、`--ref-image` 可重复传多参考图保持角色 / 商品一致（prompt 中用 `@image0`、`@image1` 引用）、`--edit-video` 用自然语言编辑已有 MP4、`--extend-video` 无缝续写 2–10 秒。模型与排错见[视频生成](../references/video.md)。
+更多模型支持与直连 JSON 示例见[多参考图例子](../references/images.md#直接调用多张参考图)。
+
+## 生成视频并保存（Seedance 2.0 / Happywan / Grok）
+
+```bash
+# 1) Seedance 2.0 Fast 快速生成 720p 视频
+./scripts/tako-video.sh generate "暖色桌面上的陶瓷茶杯在晨光中缓缓旋转，微距电影质感" \
+  --model doubao-seedance-2.0-fast --duration 5 --resolution 720p --aspect-ratio 16:9 \
+  --out video-task.json --save-video output/mug-seedance.mp4
+
+# 2) Happywan Prime 音画同步首尾帧成片
+./scripts/tako-video.sh generate "镜头平稳推进，伴随轻柔环境风声" \
+  --model happywan-prime --image output/first.png --last-frame output/last.png \
+  --duration 5 --resolution 720p --out happywan-task.json --save-video output/happywan.mp4
+```
+
+helper 会提交任务、轮询直到完成再下载 MP4；任务 JSON 先保存，超时可用 `status` 恢复。可用 `./scripts/tako-catalog.sh list --capability video` 查看全部在线视频模型与实时每秒价格。高阶用法见[视频生成](../references/video.md)。
 
 ## 冰糖语音合成、情绪控制、克隆与转写
 

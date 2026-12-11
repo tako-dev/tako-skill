@@ -15,6 +15,7 @@ import uuid
 
 DEFAULT_MODEL = 'gpt-image-2.5-sunburst'
 MAX_PARALLEL_MODELS = 4
+ALLOWED_IMAGE_MIMES = ('image/png', 'image/jpeg', 'image/webp')
 
 
 class NoAPIRedirect(urllib.request.HTTPRedirectHandler):
@@ -22,55 +23,120 @@ class NoAPIRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError('API redirect refused; check TAKO_BASE_URL')
 
 
-def build_request(args):
-    image = None
+def collect_image_paths(args):
+    paths = []
     if args.command == 'edit':
-        image = Path(args.image).read_bytes()
-        mime = mimetypes.guess_type(args.image)[0] or 'application/octet-stream'
-        if mime not in ('image/png', 'image/jpeg', 'image/webp'):
-            raise ValueError('reference must be PNG, JPEG or WebP')
+        pos_image = getattr(args, '_pos_image', None)
+        if pos_image:
+            paths.append(pos_image)
+    for extra in getattr(args, 'image', None) or []:
+        if extra:
+            paths.append(extra)
+    return paths
+
+
+def read_image_file(path_str, allowed_mimes=ALLOWED_IMAGE_MIMES, label='reference'):
+    path = Path(path_str)
+    data = path.read_bytes()
+    mime = mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
+    if mime not in allowed_mimes:
+        raise ValueError(f'{label} must be {"/".join(m.split("/")[1].upper() for m in allowed_mimes)}')
+    return path, mime, data
+
+
+def build_request(args):
+    image_paths = collect_image_paths(args)
+    loaded_images = [read_image_file(p, ALLOWED_IMAGE_MIMES, 'reference') for p in image_paths]
+    mask_data = None
+    if getattr(args, 'mask', None):
+        if not loaded_images:
+            raise ValueError('--mask requires at least one reference image')
+        mask_data = read_image_file(args.mask, ('image/png',), '--mask')
+
     if args.model.startswith('gemini-') and '-image' in args.model:
         if args.n != 1:
             raise ValueError('Gemini image requests require --n 1')
+        if mask_data is not None:
+            raise ValueError('Gemini native generateContent does not support --mask')
         parts = [{'text': args.prompt}]
-        if image is not None:
-            parts.append({'inlineData': {'mimeType': mime, 'data': base64.b64encode(image).decode()}})
+        for _, mime, data in loaded_images:
+            parts.append({'inlineData': {'mimeType': mime, 'data': base64.b64encode(data).decode()}})
         config = {'responseModalities': ['TEXT', 'IMAGE']}
         if args.size:
-            ratios = {'1024x1024':'1:1', '1536x1024':'3:2', '1024x1536':'2:3', '1792x1024':'16:9', '1024x1792':'9:16'}
+            ratios = {'1024x1024': '1:1', '1536x1024': '3:2', '1024x1536': '2:3', '1792x1024': '16:9', '1024x1792': '9:16'}
             ratio = ratios.get(args.size, args.size if ':' in args.size else None)
             if ratio is None:
                 raise ValueError('use a supported aspect ratio for Gemini --size, e.g. 16:9')
             config['imageConfig'] = {'aspectRatio': ratio}
-        body = {'contents': [{'role':'user', 'parts':parts}], 'generationConfig':config}
+        body = {'contents': [{'role': 'user', 'parts': parts}], 'generationConfig': config}
+        if getattr(args, '_extra_dict', None):
+            body.update(args._extra_dict)
         return f'/v1beta/models/{args.model}:generateContent', json.dumps(body).encode(), 'application/json'
-    fields = {'model':args.model, 'prompt':args.prompt, 'n':args.n, 'response_format':'b64_json'}
+
+    fields = {'model': args.model, 'prompt': args.prompt, 'n': args.n, 'response_format': 'b64_json'}
     if args.size:
         fields['size'] = args.size
-    if getattr(args, 'aspect_ratio', None):
-        fields['aspect_ratio'] = args.aspect_ratio
-    if getattr(args, 'upscale', None):
-        fields['upscale'] = args.upscale
-    if getattr(args, 'thinking', None):
-        fields['thinking'] = args.thinking
-    if image is None:
+    for opt_key in ('aspect_ratio', 'upscale', 'thinking', 'background', 'output_format', 'quality'):
+        val = getattr(args, opt_key, None)
+        if val is not None:
+            fields[opt_key] = val
+    if getattr(args, 'watermark', None) is not None:
+        fields['watermark'] = args.watermark
+    if getattr(args, 'seed', None) is not None:
+        fields['seed'] = args.seed
+    if getattr(args, 'guidance_scale', None) is not None:
+        fields['guidance_scale'] = args.guidance_scale
+    if getattr(args, '_extra_dict', None):
+        fields.update(args._extra_dict)
+
+    if not loaded_images:
         return '/v1/images/generations', json.dumps(fields).encode(), 'application/json'
-    if args.model.startswith('grok-imagine-image'):
-        # The current upstream drops response_format when translating multipart edits.
-        fields['images'] = [{'image_url': f'data:{mime};base64,' + base64.b64encode(image).decode()}]
+
+    if args.model.startswith('grok-imagine-image') and mask_data is None:
+        # Grok upstream drops response_format on multipart edits, so send JSON images[].
+        fields['images'] = [
+            {'image_url': f'data:{mime};base64,' + base64.b64encode(data).decode()}
+            for _, mime, data in loaded_images
+        ]
         return '/v1/images/edits', json.dumps(fields).encode(), 'application/json'
+
     boundary = 'tako-image-' + uuid.uuid4().hex
     chunks = []
     for name, value in fields.items():
-        chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
-    chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="reference{Path(args.image).suffix}"\r\nContent-Type: {mime}\r\n\r\n'.encode())
-    chunks += [image, f'\r\n--{boundary}--\r\n'.encode()]
+        if isinstance(value, bool):
+            serialized = 'true' if value else 'false'
+        elif isinstance(value, (dict, list)):
+            serialized = json.dumps(value, ensure_ascii=False)
+        else:
+            serialized = str(value)
+        chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{serialized}\r\n'.encode())
+
+    field_name = 'image' if len(loaded_images) == 1 else 'image[]'
+    for idx, (path, mime, data) in enumerate(loaded_images):
+        suffix = path.suffix or '.png'
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{field_name}"; '
+            f'filename="reference-{idx + 1}{suffix}"\r\nContent-Type: {mime}\r\n\r\n'.encode()
+        )
+        chunks.append(data)
+        chunks.append(b'\r\n')
+
+    if mask_data is not None:
+        mask_path, mask_mime, mask_bytes = mask_data
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="mask"; '
+            f'filename="mask{mask_path.suffix or ".png"}"\r\nContent-Type: {mask_mime}\r\n\r\n'.encode()
+        )
+        chunks.append(mask_bytes)
+        chunks.append(b'\r\n')
+
+    chunks.append(f'--{boundary}--\r\n'.encode())
     return '/v1/images/edits', b''.join(chunks), 'multipart/form-data; boundary=' + boundary
 
 
 def image_outputs(response):
     if 'candidates' in response:
-        return [{'b64_json':part['inlineData']['data']} for candidate in response['candidates']
+        return [{'b64_json': part['inlineData']['data']} for candidate in response['candidates']
                 for part in candidate.get('content', {}).get('parts', [])
                 if part.get('inlineData', {}).get('mimeType', '').startswith('image/')]
     return response.get('data', [])
@@ -97,7 +163,7 @@ def save_images(outputs, target, timeout):
             raise ValueError('downloaded output is not a recognized PNG, JPEG or WebP image')
         path = Path(target)
         if len(outputs) > 1:
-            path = path.with_name(f'{path.stem}-{i+1}{suffix}')
+            path = path.with_name(f'{path.stem}-{i + 1}{suffix}')
         else:
             path = path.with_suffix(suffix)
         if path.exists():
@@ -175,25 +241,73 @@ def run_one(args, key, model, suffix=None):
     return result
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='command', required=True)
     for name in ('generate', 'edit'):
         mode = modes.add_parser(name)
         if name == 'edit':
-            mode.add_argument('image')
-        mode.add_argument('prompt')
-        mode.add_argument('--model', help=f'single image model (default: {DEFAULT_MODEL})')
+            mode.add_argument(
+                'inputs',
+                nargs='+',
+                help='either `<image> <prompt>` or `<prompt>` combined with repeatable --image',
+            )
+        else:
+            mode.add_argument('prompt')
+        mode.add_argument('--image', action='append', default=[], metavar='PATH',
+                          help='reference image path; repeat for multi-reference editing')
+        mode.add_argument('--mask', metavar='PNG',
+                          help='PNG mask path for inpainting (transparent alpha=0 marks edit region)')
+        mode.add_argument('--model', help=f'single image model (default: {DEFAULT_MODEL}; discover live via tako-catalog.sh)')
         mode.add_argument('--models', help='comma-separated 2-4 image models; renders the same prompt in parallel for comparison')
         mode.add_argument('--n', type=int, default=1)
         mode.add_argument('--size')
         mode.add_argument('--aspect-ratio', help='aspect ratio for models that support it (e.g. 16:9, 9:16, 1:1)')
-        mode.add_argument('--upscale', choices=['1k', '2k', '4k'], help='resolution tier for Google Flow image models')
-        mode.add_argument('--thinking', choices=['low', 'medium', 'high'], help='thinking level for Nano Banana 2.1')
+        mode.add_argument('--upscale', choices=['1k', '2k', '4k'], help='resolution tier for models that support upscale')
+        mode.add_argument('--thinking', choices=['low', 'medium', 'high'], help='thinking level for reasoning image models')
+        mode.add_argument('--background', choices=['auto', 'opaque', 'transparent'], help='background transparency mode')
+        mode.add_argument('--output-format', choices=['png', 'jpeg', 'webp'], help='output image encoding format')
+        mode.add_argument('--quality', choices=['auto', 'low', 'medium', 'high', 'standard', 'hd'], help='output quality level')
+        wm = mode.add_mutually_exclusive_group()
+        wm.add_argument('--watermark', dest='watermark', action='store_true', default=None, help='enable visible watermark')
+        wm.add_argument('--no-watermark', dest='watermark', action='store_false', help='disable visible watermark')
+        mode.add_argument('--seed', type=int, help='random seed for reproducible generations')
+        mode.add_argument('--guidance-scale', type=float, help='prompt guidance scale')
+        mode.add_argument('--extra-json', help='JSON object of extra model-specific fields to merge into request payload')
         mode.add_argument('--out', help='save response JSON')
         mode.add_argument('--save-image', help='save image file(s); extension follows actual bytes')
         mode.add_argument('--timeout', type=float, default=240)
     args = parser.parse_args()
+
+    if args.command == 'edit':
+        if len(args.inputs) == 1:
+            args._pos_image = None
+            args.prompt = args.inputs[0]
+            if not args.image:
+                parser.error('edit requires either `<image> <prompt>` or at least one `--image PATH`')
+        elif len(args.inputs) == 2:
+            args._pos_image = args.inputs[0]
+            args.prompt = args.inputs[1]
+        else:
+            parser.error('edit accepts at most two positional arguments (`<image> <prompt>`); pass additional images via --image')
+    else:
+        args._pos_image = None
+
+    args._extra_dict = None
+    if args.extra_json:
+        try:
+            parsed_extra = json.loads(args.extra_json)
+        except ValueError as exc:
+            parser.error(f'--extra-json must be valid JSON: {exc}')
+        if not isinstance(parsed_extra, dict):
+            parser.error('--extra-json must decode to a JSON object')
+        args._extra_dict = parsed_extra
+
+    return parser, args
+
+
+def main():
+    parser, args = parse_args()
     key = os.environ.get('TAKO_API_KEY', '')
     if not key:
         parser.error('TAKO_API_KEY is required; create a user token in the Tako console')
@@ -203,6 +317,8 @@ def main():
         parser.error('--timeout must be positive')
     if args.model and args.models:
         parser.error('use either --model or --models, not both')
+    if args.mask and not collect_image_paths(args):
+        parser.error('--mask requires at least one reference image')
     try:
         models = resolve_models(args)
     except ValueError as error:

@@ -19,34 +19,30 @@ export TAKO_BASE_URL="https://tako.shiroha.tech"
 
 ## 选择模型和接口
 
-以下按 2026-10-04 的线上调用验证整理。你的实际可用模型以控制台模型广场和 Key 权限为准。
-
-| 模型 | 生成图片 | 改图的推荐入口 | 返回图片 |
-| --- | --- | --- | --- |
-| `gpt-image-2.5-sunburst` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传文件 | `data[].b64_json` |
-| `gpt-image-2` | 同上 | 同上 | 同上 |
-| `gpt-image-2.5-flare` | 同上 | 同上 | 同上 |
-| `gemini-3.1-flash-image` | Images API 或原生 `generateContent` | 原生 `generateContent` + `inlineData` | 原生为 `candidates[].content.parts[].inlineData` |
-| `gemini-3-pro-image` | 同上 | 同上 | 同上 |
-| `grok-imagine-image-quality` | `/v1/images/generations` | `/v1/images/edits`，JSON `images[].image_url` | 请求 `response_format=b64_json` |
-| `wan2.7-image` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传参考图 | `data[].url` 或 `data[].b64_json` |
-| `wan2.7-image-pro` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传参考图 | `data[].url` 或 `data[].b64_json` |
-| `nano-banana-2.1`（Google Flow） | `/v1/images/generations`（或原生 `/v1/flow/images/generations`） | `/v1/images/edits`，JSON `image`/`images`/`refs` 或 multipart `image`/`refs`（最多 5 张参考图） | `data[].b64_json`（支持 `aspect_ratio`、`upscale`: `1k`/`2k`/`4k`、`thinking`: `low`/`medium`/`high`、`n`: 1–4） |
-| `wan2.6-t2i` | `/v1/images/generations`（或原生 `/api/v1/services/aigc/multimodal-generation/generation`） | 不支持改图（纯文生图） | `data[].url` 或 `data[].b64_json`（支持 `1024x1024`、`1024x1792`、`1792x1024`） |
-| `doubao-seedream-5.5` | `/v1/images/generations` | `/v1/images/edits` 或 `/v1/images/generations` 传 `image`（最多 10 张参考图） | `data[].url` 或 `data[].b64_json`（支持 `1024x1024` 1K、`2048x2048` 2K、`4K`） |
-
-`tako-20261002-1433` 版本的 Gemini Images 兼容改图存在参考图和返回结构问题。从 `tako-20261004-1212` 起已修复；两个 Gemini 模型的 JSON 与 multipart 兼容改图均已实测返回标准 `data[].b64_json`。下文原生接口和 helper 也可使用，原生生成/改图已验证。Grok 文生图和 JSON 改图都已验证返回可解码图片。当前上游 multipart 改图会忽略 `response_format`，需要 base64 返回时请使用 JSON 或 helper。Grok 的默认 URL 返回依赖 `imgen.x.ai` 下载链路，本次本机下载超时、服务端下载被拒；优先直接请求 base64 图片。
-
-WAN 2.7 两个模型已接入阿里百炼图片适配：文生图走同步多模态生成，改图走 `/v1/images/edits` 并由服务端转换为 WAN 的消息输入。需要高级参数时可在 JSON 请求顶层传 `parameters`（参考图编辑也可传 `input`）；参数和张数以当前百炼账号、模型版本与渠道限制为准。
-
-WAN 2.7 最小生图请求：
+在挑选模型或查看实时价格与可用分组前，建议先运行动态目录命令（自动拉取最新上线模型）：
 
 ```bash
-curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/images/generations" \
-  -H "Authorization: Bearer $TAKO_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"wan2.7-image","prompt":"白色桌面上的红苹果，无文字","n":1}'
+./scripts/tako-catalog.sh list --capability image
 ```
+
+以下为常见主力图像模型的能力对比，你的实际可用模型与实时人民币单价以 `./scripts/tako-catalog.sh` 与控制台模型广场为准：
+
+| 模型 | 生成图片 | 改图与多图推荐入口 | 特色参数与返回值 |
+| --- | --- | --- | --- |
+| `doubao-seedream-5.5` | `/v1/images/generations` | `/v1/images/edits`，支持可重复 `--image`（最多 10 张参考图） | 支持 `1024x1024` / `1.5K` / `2K`（`2048x2048`）/ `4K`、`--background transparent` 透明底、`--output-format`、`--seed`、`--guidance-scale`、`--no-watermark` |
+| `wan2.6-t2i` | `/v1/images/generations` | 不支持改图（纯文生图） | 支持中英文润色与 `1024x1024`、`1024x1792`、`1792x1024` 高清同步直出 |
+| `gpt-image-2.5-sunburst` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传参考图与可选 `--mask` | `data[].b64_json`，支持 `--quality`、`--background` |
+| `gpt-image-2` | 同上 | 同上 | 同上，支持透明通道 PNG `--mask` 局部涂抹重绘 |
+| `gpt-image-2.5-flare` | 同上 | 同上 | 同上 |
+| `nano-banana-2.1` | `/v1/images/generations`（或 `/v1/flow/images/generations`） | `/v1/images/edits`，JSON 或 multipart（最多 5 张参考图） | `data[].b64_json`，支持 `--aspect-ratio`、`--upscale 1k\|2k\|4k`、`--thinking low\|medium\|high`、`--n 1..4` |
+| `gemini-3.1-flash-image` | Images API 或原生 `generateContent` | 原生 `generateContent` + `inlineData`（支持多图） | 原生为 `candidates[].content.parts[].inlineData` |
+| `gemini-3-pro-image` | 同上 | 同上 | 同上 |
+| `grok-imagine-image-quality` | `/v1/images/generations` | `/v1/images/edits`，JSON `images[].image_url`（最多 3 张参考图） | 请求 `response_format=b64_json` |
+
+关于兼容修复与通道说明：
+- `tako-20261002-1433` 版本的 Gemini Images 兼容改图曾存在参考图问题，从 `tako-20261004-1212` 起已修复并统一返回标准 `data[].b64_json`。
+- Grok 当前上游 multipart 改图会忽略 `response_format`，使用 helper 时它会自动转走 JSON `images[]` 保证返回可解码图片（若同时传 `--mask` 则走 multipart）。
+- 对尚未单独列出说明的新模型，可直接通过 `--extra-json '{"key":"value"}'` 透传模型专属字段，无需修改脚本。
 
 ## 最快方式：使用 Tako Skill helper
 
@@ -71,10 +67,18 @@ cd tako-skill
   --model gemini-3.1-flash-image \
   --out gemini-response.json --save-image output/gemini-edit.png
 
-# Grok：helper 请求 base64，避免单独下载 CDN 图片链接
-./scripts/tako-image.sh generate "白底蓝色圆形，无文字" \
-  --model grok-imagine-image-quality \
-  --out grok-response.json --save-image output/grok.png
+# 进阶能力示例：Seedream 5.5 原生透明底 2K + Wan 2.6 + Mask 局部重绘
+./scripts/tako-image.sh generate "极简陶瓷手冲壶静物，柔光，主图居中无背景杂物" \
+  --model doubao-seedream-5.5 --size 2K --background transparent --output-format png \
+  --no-watermark --seed 42108 --save-image output/teapot-transparent.png
+
+./scripts/tako-image.sh generate "林间清晨木屋，薄雾湖面，自然光线" \
+  --model wan2.6-t2i --size 1792x1024 --save-image output/wan-cabin.png
+
+./scripts/tako-image.sh edit output/apple.png \
+  "只把涂抹区域内的红苹果换成青梨，周围桌面光影保持不变" \
+  --mask output/apple-mask.png --model gpt-image-2 --quality high \
+  --save-image output/inpainted.png
 ```
 
 `--out` 保存响应 JSON，`--save-image` 保存图片。实际扩展名根据图片字节自动选择：请求保存 `grok.png` 时，如果返回 JPEG，最终文件是 `grok.jpg`。多张图片按 `-1`、`-2` 编号。已有图片文件不会被覆盖。终端会输出最终文件路径。图片保存失败时保留成功响应；从响应恢复图片，不要重新付费生成。
@@ -295,12 +299,20 @@ PY
 
 数量与入口要分清：
 
-- Grok 当前上游链路限制最多 **3 张参考图**；本次实际成功验证的是 2 张。
-- GPT Image 2、Gemini Flash Image 本次确认 **2 张可用**，没有验证最高张数。另两个 GPT 模型和 Gemini Pro 的多图效果未在本轮逐个测试，不从同族实现推断成已实测。
-- 游乐场和 `tako-image.sh edit` 目前各只接收 **1 张参考图**；多个本地文件请用下面的直接 API 请求，不能把第二个文件塞进 helper 的提示词位置。
+- `doubao-seedream-5.5` 支持最多 **10 张参考图**，Nano Banana 2.1 支持最多 **5 张**，Grok 上游限制最多 **3 张**；`tako-image.sh edit`（以及 `generate --image`）已原生支持可重复传入 `--image` 逐张提交多参考图：
+
+```bash
+./scripts/tako-image.sh edit \
+  "Combine the TWO reference images into one flat illustration on a white background." \
+  --image assets/images/multi-reference-1.webp \
+  --image assets/images/multi-reference-2.webp \
+  --model doubao-seedream-5.5 --size 2K --save-image output/multi-seedream.png
+```
+
+- 如需通过 `--mask` 做局部重绘，仅支持具备透明通道蒙版（涂抹区 `alpha=0`）的模型（如 `gpt-image-2` 系列）。
 - `n=1` 指生成一张结果，和输入参考图数量无关。
 
-在已克隆的 `tako-skill` 仓库根目录运行；Python 先读取两张 WebP 编码到 JSON，curl 再提交。默认使用 GPT Image 2，也可以把 `model` 改为上面两个已验证模型：
+若要直接用 curl 发送 JSON `images[].image_url` 多图编辑请求（在仓库根目录运行）：
 
 ```bash
 python3 - <<'PY'

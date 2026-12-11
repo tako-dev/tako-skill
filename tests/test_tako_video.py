@@ -480,6 +480,34 @@ class VideoHelperContract(unittest.TestCase):
         self.assertNotEqual(bad_hw_extend.returncode, 0)
         self.assertIn('does not support --extend-video', bad_hw_extend.stderr)
 
+    def test_future_video_model_watermark_and_extra_json_passthrough(self):
+        server, bodies = self.recording_server()
+        env = self.make_env(server.server_port)
+
+        r_future = self.run_helper([
+            'generate', 'aerial shot',
+            '--model', 'future-video-next-gen',
+            '--duration', '25',
+            '--resolution', '1080p',
+            '--no-watermark',
+            '--extra-json', '{"camera_fixed":true}',
+        ], env)
+        self.assertEqual(r_future.returncode, 0, r_future.stderr)
+        _, body = bodies[-1]
+        self.assertEqual(body['model'], 'future-video-next-gen')
+        self.assertEqual(body['duration'], 25)
+        self.assertEqual(body['resolution'], '1080p')
+        self.assertIs(body['watermark'], False)
+        self.assertIs(body['camera_fixed'], True)
+
+        r_sd25 = self.run_helper([
+            'generate', 'long orbit shot',
+            '--model', 'doubao-seedance-2.5',
+            '--duration', '25',
+        ], env)
+        self.assertEqual(r_sd25.returncode, 0, r_sd25.stderr)
+        self.assertEqual(bodies[-1][1]['duration'], 25)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -208,6 +208,10 @@ def generate(args, base, key):
         body['prompt'] = args.prompt
     if args.aspect_ratio:
         body['aspect_ratio'] = args.aspect_ratio
+    if getattr(args, 'watermark', None) is not None:
+        body['watermark'] = args.watermark
+    if getattr(args, '_extra_dict', None):
+        body.update(args._extra_dict)
     if mode == 'generate':
         if args.image:
             body['image'] = reference_image_value(args.image)
@@ -289,6 +293,12 @@ def main():
                      help='edit an existing MP4 (path or URL) with a natural-language prompt')
     gen.add_argument('--extend-video', metavar='MP4',
                      help='seamlessly continue an existing MP4 (path or URL) by --duration seconds')
+    wm = gen.add_mutually_exclusive_group()
+    wm.add_argument('--watermark', dest='watermark', action='store_true', default=None,
+                    help='enable visible watermark on models that support it')
+    wm.add_argument('--no-watermark', dest='watermark', action='store_false',
+                    help='disable visible watermark on models that support it')
+    gen.add_argument('--extra-json', help='JSON object of extra model-specific fields to merge into request body')
     gen.add_argument('--poll-interval', type=float, default=5)
     gen.add_argument('--max-wait', type=float, default=1200)
     gen.add_argument('--out', help='save submitted task JSON')
@@ -307,6 +317,15 @@ def main():
     if args.timeout <= 0:
         parser.error('--timeout must be positive')
     if args.command == 'generate':
+        args._extra_dict = None
+        if args.extra_json:
+            try:
+                parsed_extra = json.loads(args.extra_json)
+            except ValueError as exc:
+                parser.error(f'--extra-json must be valid JSON: {exc}')
+            if not isinstance(parsed_extra, dict):
+                parser.error('--extra-json must decode to a JSON object')
+            args._extra_dict = parsed_extra
         if args.edit_video and args.extend_video:
             parser.error('--edit-video and --extend-video are mutually exclusive')
         mode = task_mode(args)
@@ -314,6 +333,7 @@ def main():
         flow_model = is_google_flow_model(model)
         seedance_model = is_seedance_model(model)
         happywan_model = is_happywan_model(model)
+        grok_model = model.strip().lower().startswith('grok-imagine-video')
         if (flow_model or seedance_model or happywan_model) and mode != 'generate':
             parser.error(f'{model} does not support --{mode}-video')
         if mode == 'extend':
@@ -323,13 +343,17 @@ def main():
             if not 3 <= duration <= 15:
                 parser.error('--duration must be between 3 and 15 seconds for ' + model)
         elif seedance_model:
-            if not 4 <= duration <= 15:
-                parser.error('--duration must be between 4 and 15 seconds for ' + model)
+            max_seedance = 30 if '2.5' in model else 15
+            if not 4 <= duration <= max_seedance:
+                parser.error(f'--duration must be between 4 and {max_seedance} seconds for {model}')
         elif happywan_model:
             if duration != -1 and not 2 <= duration <= 45:
                 parser.error('--duration must be -1 or between 2 and 45 seconds for ' + model)
-        elif not 1 <= duration <= 15:
-            parser.error('--duration must be between 1 and 15 seconds')
+        elif grok_model:
+            if not 1 <= duration <= 15:
+                parser.error('--duration must be between 1 and 15 seconds')
+        elif duration != -1 and duration < 1:
+            parser.error('--duration must be positive (or -1 if supported)')
         if flow_model and len(args.ref_image) > 5:
             parser.error(f'{model} supports at most 5 --ref-image inputs')
         if flow_model and args.last_frame and not args.image:

@@ -1,8 +1,12 @@
-# 08 — Grok 视频生成
+# 08 — 视频生成与编辑
 
-用同一把 Tako 用户 API Key，可以通过 Grok 渠道生成视频：文字直接生成视频，或以一张参考图生成图生视频。视频任务是异步的：先提交任务拿到 task id，再轮询状态，最后下载 MP4。视频请求会消耗账户或订阅额度，费用随模型、分辨率和时长变化，以模型广场与用量日志为准。
+用同一把 Tako 用户 API Key，即可调用在线视频模型：文生视频、图生视频、首尾帧插值（`--last-frame`）、多参考图一致性（`--ref-image`）、音画同步长视频、自然语言视频编辑（`--edit-video`）以及无缝续写（`--extend-video`）。视频任务是异步的：先提交拿到 task id，再轮询状态，最后下载 MP4。
 
-`grok-imagine-video-1.5` 还支持四项高阶能力：首尾帧插值（`--last-frame`）、多参考图一致性（`--ref-image` 可重复）、自然语言视频编辑（`--edit-video`）与无缝续写（`--extend-video`），下文分节说明。
+先用动态目录接口查看当前全部可用视频模型、分辨率、时长限制与人民币每秒单价：
+
+```bash
+./scripts/tako-catalog.sh list --capability video
+```
 
 ## 准备 API Key
 
@@ -20,7 +24,7 @@
 | `happywan` | 支持（音画同步） | 支持（首帧） | 支持 | 支持 | 不支持 | 不支持 | `480p`、`720p`（默认）、`1080p` | 2–45 秒或 `-1` 智能时长 |
 | `happywan-prime` | 支持（音画同步） | 支持（首帧） | 支持 | 支持 | 不支持 | 不支持 | `480p`、`720p`（默认）、`1080p` | 2–45 秒或 `-1` 智能时长 |
 
-helper 默认使用 `grok-imagine-video-1.5`（画质与物理连贯性好，支持 `1080p`、编辑与续写），也支持通过 `--model` 切换 `omni-1.2-flash`、`doubao-seedance-2.0` / `-fast` / `-mini`、`happywan` / `-prime`（均默认 `720p`；Seedance 支持 `21:9` 超宽画幅与 `--watermark`；Happywan 支持 `2..45` 秒或 `--duration -1` 智能时长），统一走 `/v1/videos/generations` + `/v1/videos/{id}` + `/v1/videos/{id}/content`。
+helper 默认使用 `grok-imagine-video-1.5`（画质与物理连贯性好，支持 `1080p`、编辑与续写），也支持通过 `--model` 切换 `doubao-seedance-2.0` / `-fast` / `-mini`、`happywan` / `-prime`、`omni-1.2-flash` 及今后上线的任意新视频模型（`--watermark` / `--no-watermark` 可控制水印，`--extra-json` 可透传任意模型专属参数），统一走 `/v1/videos/generations` + `/v1/videos/{id}` + `/v1/videos/{id}/content`。
 
 - `aspect_ratio` 可选，例如 `16:9`、`9:16`、`1:1`。
 - 参考图可以传本地文件（helper 编码为 `data:image/...;base64,...`）或公网 URL；参考图为可选，不传即为文生视频。

@@ -37,10 +37,10 @@ class SkillDocsContract(unittest.TestCase):
         self.assertEqual(len(digests), 3, 'bingtang audio samples must have distinct SHA256 digests')
 
     def test_references_and_executable_scripts_exist(self):
-        for rel in ('references/audio.md', 'references/consult.md'):
+        for rel in ('references/audio.md', 'references/consult.md', 'references/catalog.md'):
             path = ROOT / rel
             self.assertTrue(path.is_file(), f'missing reference doc: {rel}')
-        for rel in ('scripts/tako-audio.sh', 'scripts/tako-consult.sh'):
+        for rel in ('scripts/tako-audio.sh', 'scripts/tako-consult.sh', 'scripts/tako-catalog.sh'):
             path = ROOT / rel
             self.assertTrue(path.is_file(), f'missing helper script: {rel}')
             self.assertTrue(
@@ -50,6 +50,7 @@ class SkillDocsContract(unittest.TestCase):
 
     def test_skill_and_readme_cover_five_capabilities_without_legacy_bans_or_old_repo(self):
         required_scripts = (
+            'tako-catalog.sh',
             'tako-image.sh',
             'tako-video.sh',
             'tako-audio.sh',
