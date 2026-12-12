@@ -365,11 +365,14 @@ def format_media_spec_summary(media_spec) -> str:
         if video.get('aspect_ratios'):
             parts.append('画幅=' + '/'.join(str(x) for x in video['aspect_ratios']))
         durs = video.get('durations')
-        if isinstance(durs, dict):
-            if durs.get('values'):
-                parts.append('时长=' + ','.join(str(x) for x in durs['values']) + 's')
-            elif durs.get('min') is not None and durs.get('max') is not None:
-                parts.append(f"时长={durs['min']}..{durs['max']}s")
+        auto = '或auto' if video.get('supports_auto_duration') else ''
+        if isinstance(durs, list) and durs:
+            parts.append('时长=' + ','.join(str(x) for x in durs) + 's' + auto)
+        else:
+            min_d = video.get('min_duration')
+            max_d = video.get('max_duration')
+            if min_d and max_d:
+                parts.append(f"时长={min_d}..{max_d}s{auto}")
         if video.get('max_reference_images'):
             parts.append(f"参考图<={video['max_reference_images']}")
     image = media_spec.get('image')

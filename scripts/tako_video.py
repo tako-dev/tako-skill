@@ -232,13 +232,15 @@ def resolved_model_options(args, base=None):
     return model, duration, resolution
 
 
-def validate_duration_spec(duration, dur_spec, label='--duration'):
-    if not isinstance(dur_spec, dict):
+def validate_duration_spec(duration, video_spec, label='--duration'):
+    """Validate duration against the server VideoMediaSpec flat shape:
+    durations is a discrete int array; min_duration/max_duration/supports_auto_duration are top-level."""
+    if not isinstance(video_spec, dict):
         return None
-    supports_auto = bool(dur_spec.get('supports_auto_duration'))
+    supports_auto = bool(video_spec.get('supports_auto_duration'))
     if duration == -1 and supports_auto:
         return None
-    values = dur_spec.get('values')
+    values = video_spec.get('durations')
     if isinstance(values, list) and values:
         allowed = [int(v) for v in values if isinstance(v, (int, float))]
         if allowed and duration not in allowed:
@@ -247,9 +249,9 @@ def validate_duration_spec(duration, dur_spec, label='--duration'):
                 allowed_str = '-1, ' + allowed_str
             return f'{label} must be one of [{allowed_str}] seconds'
         return None
-    min_d = dur_spec.get('min')
-    max_d = dur_spec.get('max')
-    if isinstance(min_d, (int, float)) and isinstance(max_d, (int, float)):
+    min_d = video_spec.get('min_duration')
+    max_d = video_spec.get('max_duration')
+    if isinstance(min_d, (int, float)) and isinstance(max_d, (int, float)) and (min_d or max_d):
         if not int(min_d) <= duration <= int(max_d):
             if supports_auto:
                 return f'{label} must be -1 or between {int(min_d)} and {int(max_d)} seconds'
@@ -405,19 +407,20 @@ def main():
                 if args.last_frame and video_spec.get('requires_first_frame_for_last') and not args.image:
                     parser.error(f'{model} requires --image when --last-frame is provided')
                 if args.ref_image:
-                    if modes and 'multi_reference' not in modes:
+                    if modes and 'reference_to_video' not in modes:
                         parser.error(f'{model} does not support --ref-image')
                     max_refs = int(video_spec.get('max_reference_images') or 0)
                     if max_refs > 0 and len(args.ref_image) > max_refs:
                         parser.error(f'{model} supports at most {max_refs} --ref-image inputs')
             dur_err = validate_duration_spec(
                 duration,
-                video_spec.get('extend_durations') if mode == 'extend' else video_spec.get('durations'),
+                video_spec,
                 label='--extend-video duration' if mode == 'extend' else '--duration',
             )
             if dur_err:
                 parser.error(f'{dur_err} for {model}')
-            elif mode == 'extend' and not isinstance(video_spec.get('extend_durations'), dict) and not 2 <= duration <= 10:
+            elif mode == 'extend' and not video_spec.get('durations') and not video_spec.get('max_duration') \
+                    and not 2 <= duration <= 10:
                 parser.error('--extend-video continues for 2 to 10 seconds; adjust --duration')
             allowed_res = [str(r) for r in (video_spec.get('resolutions') or []) if str(r).strip()]
             if args.resolution and allowed_res and resolution not in allowed_res:
