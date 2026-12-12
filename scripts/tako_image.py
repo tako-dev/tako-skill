@@ -79,9 +79,9 @@ def build_request(args):
         max_refs = int(img_spec.get('max_reference_images') or 0)
         if max_refs > 0 and len(loaded_images) > max_refs:
             raise ValueError(f'{args.model} supports at most {max_refs} reference images')
-        max_outputs = int(img_spec.get('max_outputs') or 0)
-        if max_outputs > 0 and args.n > max_outputs:
-            raise ValueError(f'{args.model} supports at most --n {max_outputs}')
+        max_count = int(img_spec.get('max_count') or 0)
+        if max_count > 0 and args.n > max_count:
+            raise ValueError(f'{args.model} supports at most --n {max_count}')
 
     cat_endpoints = set((cat_entry or {}).get('endpoints') or [])
     is_gemini_native_image = (

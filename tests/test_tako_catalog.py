@@ -283,10 +283,14 @@ class CatalogHelperContract(unittest.TestCase):
                                 'capability_tags': ['video.first_last_frame', 'video.audio_sync'],
                                 'media_spec': {
                                     'video': {
-                                        'modes': ['text_to_video', 'image_to_video', 'first_last_frame'],
-                                        'resolutions': ['720p', '1080p'],
-                                        'durations': {'values': [5, 10, 15, 30, 45], 'supports_auto_duration': True},
-                                        'max_reference_images': 10,
+                                        'modes': ['text_to_video', 'image_to_video', 'first_last_frame', 'reference_to_video'],
+                                        'resolutions': ['480p', '720p', '1080p'],
+                                        'duration_mode': 'range',
+                                        'min_duration': 2,
+                                        'max_duration': 45,
+                                        'default_duration': 5,
+                                        'supports_auto_duration': True,
+                                        'max_reference_images': 50,
                                     }
                                 },
                                 'created_time': 1800000300,

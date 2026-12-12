@@ -534,14 +534,17 @@ class VideoHelperContract(unittest.TestCase):
                     'capability': 'video',
                     'media_spec': {
                         'video': {
-                            'modes': ['text_to_video', 'image_to_video', 'first_last_frame', 'multi_reference'],
+                            'modes': ['text_to_video', 'image_to_video', 'first_last_frame', 'reference_to_video'],
                             'requires_first_frame_for_last': True,
                             'max_reference_images': 2,
                             'default_duration': 12,
                             'default_resolution': '1080p',
                             'resolutions': ['720p', '1080p', '4k'],
                             'aspect_ratios': ['16:9', '21:9'],
-                            'durations': {'values': [6, 12, 24]},
+                            'duration_mode': 'discrete',
+                            'durations': [6, 12, 24],
+                            'min_duration': 6,
+                            'max_duration': 24,
                         },
                     },
                 }],
@@ -567,6 +570,77 @@ class VideoHelperContract(unittest.TestCase):
             r_bad_edit = self.run_helper(['generate', 'no edit', '--edit-video', 'https://cdn.example/v.mp4'], env)
             self.assertNotEqual(r_bad_edit.returncode, 0)
             self.assertIn('does not support --edit-video', r_bad_edit.stderr)
+
+            # reference_to_video mode accepts --ref-image up to max_reference_images
+            r_refs = self.run_helper(['generate', 'hero from @image0 meets @image1',
+                                      '--ref-image', 'https://cdn.example/a.png',
+                                      '--ref-image', 'https://cdn.example/b.png'], env)
+            self.assertEqual(r_refs.returncode, 0, r_refs.stderr)
+            self.assertEqual(len(bodies[-1][1]['reference_images']), 2)
+
+            # max_reference_images=2 rejects a third reference image
+            r_too_many = self.run_helper(['generate', 'crowded scene',
+                                          '--ref-image', 'https://cdn.example/a.png',
+                                          '--ref-image', 'https://cdn.example/b.png',
+                                          '--ref-image', 'https://cdn.example/c.png'], env)
+            self.assertNotEqual(r_too_many.returncode, 0)
+            self.assertIn('at most 2', r_too_many.stderr)
+
+    def test_cached_catalog_range_duration_and_auto_validation(self):
+        server, bodies = self.recording_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = f'http://127.0.0.1:{server.server_port}'
+            spec = importlib.util.spec_from_file_location(
+                'tako_catalog',
+                Path(__file__).resolve().parents[1] / 'scripts/tako_catalog.py',
+            )
+            cat_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cat_mod)
+            env = dict(self.make_env(server.server_port), XDG_CACHE_HOME=tmp)
+            os.environ['XDG_CACHE_HOME'] = tmp
+            try:
+                cpath = cat_mod.cache_path_for(base)
+            finally:
+                os.environ.pop('XDG_CACHE_HOME', None)
+
+            # Server-true flat shape for happywan: durations array omitted, range via
+            # top-level min_duration/max_duration + supports_auto_duration.
+            cat_mod.write_cache_atomic(cpath, {
+                'source': '/api/catalog',
+                'fetched_at': 9999999999,
+                'models': [{
+                    'id': 'happywan',
+                    'capability': 'video',
+                    'media_spec': {
+                        'video': {
+                            'modes': ['text_to_video', 'image_to_video', 'first_last_frame', 'reference_to_video'],
+                            'resolutions': ['480p', '720p', '1080p'],
+                            'default_resolution': '720p',
+                            'duration_mode': 'range',
+                            'min_duration': 2,
+                            'max_duration': 45,
+                            'default_duration': 5,
+                            'supports_auto_duration': True,
+                            'max_reference_images': 50,
+                        },
+                    },
+                }],
+            })
+
+            # Range validation: 1s is below min_duration 2 and must be rejected (was silently passed before)
+            r_bad = self.run_helper(['generate', 'too short', '--model', 'happywan', '--duration', '1'], env)
+            self.assertNotEqual(r_bad.returncode, 0)
+            self.assertIn('between 2 and 45', r_bad.stderr)
+
+            # In-range explicit duration is accepted
+            r_ok = self.run_helper(['generate', 'waves', '--model', 'happywan', '--duration', '30'], env)
+            self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+            self.assertEqual(bodies[-1][1]['duration'], 30)
+
+            # supports_auto_duration accepts -1
+            r_auto = self.run_helper(['generate', 'auto length', '--model', 'happywan', '--duration', '-1'], env)
+            self.assertEqual(r_auto.returncode, 0, r_auto.stderr)
+            self.assertEqual(bodies[-1][1]['duration'], -1)
 
 
 if __name__ == '__main__':

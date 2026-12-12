@@ -308,6 +308,76 @@ class ImageHelperContract(unittest.TestCase):
         finally:
             server.shutdown(); server.server_close(); thread.join()
 
+    def test_cached_catalog_max_count_and_reference_limits(self):
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                received.append(body)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({'data': [{'b64_json': base64.b64encode(PNG).decode()}]}).encode())
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                base = f'http://127.0.0.1:{server.server_port}'
+                spec = importlib.util.spec_from_file_location(
+                    'tako_catalog',
+                    Path(__file__).resolve().parents[1] / 'scripts/tako_catalog.py',
+                )
+                cat_mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(cat_mod)
+                env = dict(os.environ, TAKO_API_KEY='test-user-key', TAKO_BASE_URL=base, XDG_CACHE_HOME=temporary)
+                os.environ['XDG_CACHE_HOME'] = temporary
+                try:
+                    cpath = cat_mod.cache_path_for(base)
+                finally:
+                    os.environ.pop('XDG_CACHE_HOME', None)
+
+                # Server-true image media_spec shape: max_count (not max_outputs).
+                cat_mod.write_cache_atomic(cpath, {
+                    'source': '/api/catalog',
+                    'fetched_at': 9999999999,
+                    'models': [{
+                        'id': 'doubao-seedream-5.5',
+                        'capability': 'image',
+                        'media_spec': {
+                            'image': {
+                                'modes': ['text_to_image', 'image_edit', 'multi_reference'],
+                                'resolutions': ['1.5k', '2k', '4k'],
+                                'max_count': 4,
+                                'max_reference_images': 10,
+                            },
+                        },
+                    }],
+                })
+
+                # --n within max_count is accepted
+                run_ok = subprocess.run(
+                    ['python3', str(SCRIPT), 'generate', 'four variations',
+                     '--model', 'doubao-seedream-5.5', '--n', '4'],
+                    env=env, capture_output=True, text=True)
+                self.assertEqual(run_ok.returncode, 0, run_ok.stderr)
+
+                # --n above max_count is rejected before any paid request
+                run_bad = subprocess.run(
+                    ['python3', str(SCRIPT), 'generate', 'too many',
+                     '--model', 'doubao-seedream-5.5', '--n', '5'],
+                    env=env, capture_output=True, text=True)
+                self.assertNotEqual(run_bad.returncode, 0)
+                self.assertIn('at most --n 4', run_bad.stderr)
+                self.assertEqual(len(received), 1, 'rejected --n must not reach the server')
+        finally:
+            server.shutdown(); server.server_close(); thread.join()
+
 
 if __name__ == '__main__':
     unittest.main()
