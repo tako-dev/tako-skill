@@ -33,12 +33,15 @@ Tako 提供两套互补的「外脑」能力：一套负责**开放式深度架�
   [--context "..."] \
   [--context-file <path>] \
   [--focus "..."] \
+  [--image <path-or-url>] \
   [--out <json_path>]
 ```
 
 - `--model`：默认 `gpt-6.2-sol`，也可按控制台权限切换 `gpt-6.2-astra`、`claude-opus-5-5`、`deepseek-v4.1-flash`、`swe-2` 等模型；helper 会保留你的显式选择。
 - `--context` 与 `--context-file`：可同时或单独使用，helper 会自动组装为 `<context>` 段并附上文件路径标识。
 - `--focus`：指定审查视角（如“并发竞态与幂等性”、“向后兼容性”）。
+- `--image`：可重复，最多 8 张，用于让顾问看截图或界面。每项是本地图片路径（`png/jpeg/jpg/webp/gif`，helper 自己读取并编码，**不要自己拼 base64**）、`https://` 图片 URL，或 `data:image/<mime>;base64,...`。单张不超过 10MB，扩展名和文件魔数必须是真实图片。不传 `--image` 时请求与以前完全一致。
+- 带图时若 `--model` 是纯文本模型（如 `deepseek-*`、`swe-*`、`mimo-*`），helper 会改用视觉模型 `gemini-4-neon`，并在 stderr 说明替换原因；`gpt` / `claude` / `gemini` / `grok` 默认即可读图。
 - `--out`：保存完整 API 响应 JSON（**拒绝覆盖已有文件**）。
 
 ## 真实会诊输入与输出示例
@@ -80,6 +83,17 @@ Tako 提供两套互补的「外脑」能力：一套负责**开放式深度架�
   --model gpt-6.2-sol
 ```
 
+### 看一张本地截图
+
+```bash
+./scripts/tako-consult.sh \
+  "这张界面截图里的主按钮文案是什么？有没有明显的错位？" \
+  --image ~/Desktop/shot.png \
+  --image https://cdn.example.com/reference.png
+```
+
+本地路径由 helper 读取并编码；远程 MCP 或纯 `curl` 看不到本机磁盘，请改传 `https://` URL 或 `data:image/...;base64,...`。
+
 ## 直接调用 API
 
 ```bash
@@ -105,5 +119,6 @@ curl --fail-with-body -sS --max-time 120 "$TAKO_BASE_URL/v1/chat/completions" \
 
 ## 注意事项
 
-- 外脑会诊会按模型消耗账户或订阅额度；不要把完整 `TAKO_API_KEY` 或敏感生产密钥放进 `--context` / `--context-file` 中发送给外部模型。
+- 外脑会诊会按模型消耗账户或订阅额度；不要把完整 `TAKO_API_KEY` 或敏感生产密钥放进 `--context` / `--context-file` / `--image` 中发送给外部模型。
+- `--image` 只接受真实的 `png/jpeg/webp/gif`（校验扩展名与文件魔数），最多 8 张、单张 10MB；`http://` 明文 URL 会被拒绝。
 - 需要结构化枚举/评分输出时，请转向 [System One](systemone.md)（`POST /v1/systemone`）。
