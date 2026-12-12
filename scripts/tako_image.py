@@ -17,6 +17,15 @@ DEFAULT_MODEL = 'gpt-image-2.5-sunburst'
 MAX_PARALLEL_MODELS = 4
 ALLOWED_IMAGE_MIMES = ('image/png', 'image/jpeg', 'image/webp')
 
+try:
+    from tako_catalog import lookup_cached_mcp_default, lookup_cached_model_spec
+except ImportError:  # pragma: no cover - standalone fallback
+    def lookup_cached_model_spec(base, model_id):
+        return None
+
+    def lookup_cached_mcp_default(base, slot, fallback):
+        return fallback
+
 
 class NoAPIRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -44,6 +53,12 @@ def read_image_file(path_str, allowed_mimes=ALLOWED_IMAGE_MIMES, label='referenc
     return path, mime, data
 
 
+def lookup_image_catalog_entry(args):
+    base = os.environ.get('TAKO_BASE_URL', 'https://tako.shiroha.tech').rstrip('/')
+    entry = lookup_cached_model_spec(base, getattr(args, 'model', ''))
+    return entry if isinstance(entry, dict) else None
+
+
 def build_request(args):
     image_paths = collect_image_paths(args)
     loaded_images = [read_image_file(p, ALLOWED_IMAGE_MIMES, 'reference') for p in image_paths]
@@ -53,7 +68,27 @@ def build_request(args):
             raise ValueError('--mask requires at least one reference image')
         mask_data = read_image_file(args.mask, ('image/png',), '--mask')
 
-    if args.model.startswith('gemini-') and '-image' in args.model:
+    cat_entry = lookup_image_catalog_entry(args)
+    img_spec = ((cat_entry or {}).get('media_spec') or {}).get('image') if cat_entry else None
+    if isinstance(img_spec, dict):
+        modes = set(img_spec.get('modes') or [])
+        if loaded_images and modes and not ({'image_edit', 'multi_reference', 'inpaint_mask'} & modes):
+            raise ValueError(f'{args.model} does not support reference image editing')
+        if mask_data is not None and modes and 'inpaint_mask' not in modes:
+            raise ValueError(f'{args.model} does not support --mask')
+        max_refs = int(img_spec.get('max_reference_images') or 0)
+        if max_refs > 0 and len(loaded_images) > max_refs:
+            raise ValueError(f'{args.model} supports at most {max_refs} reference images')
+        max_outputs = int(img_spec.get('max_outputs') or 0)
+        if max_outputs > 0 and args.n > max_outputs:
+            raise ValueError(f'{args.model} supports at most --n {max_outputs}')
+
+    cat_endpoints = set((cat_entry or {}).get('endpoints') or [])
+    is_gemini_native_image = (
+        ('gemini' in cat_endpoints and 'image-generation' not in cat_endpoints)
+        or (args.model.startswith('gemini-') and '-image' in args.model)
+    )
+    if is_gemini_native_image:
         if args.n != 1:
             raise ValueError('Gemini image requests require --n 1')
         if mask_data is not None:
@@ -181,7 +216,7 @@ def model_slug(model):
     return slug or 'model'
 
 
-def resolve_models(args):
+def resolve_models(args, base=None):
     """--model and --models are mutually exclusive (exit 2 when both given); returns the deduped --models list or a single-model list."""
     if args.models:
         models = []
@@ -193,7 +228,9 @@ def resolve_models(args):
             raise ValueError(f'--models supports at most {MAX_PARALLEL_MODELS} models per call')
         if models:
             return models
-    return [args.model or DEFAULT_MODEL]
+    effective_base = (base or os.environ.get('TAKO_BASE_URL', 'https://tako.shiroha.tech')).rstrip('/')
+    default_model = lookup_cached_mcp_default(effective_base, 'image', DEFAULT_MODEL)
+    return [args.model or default_model]
 
 
 def run_one(args, key, model, suffix=None):

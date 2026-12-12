@@ -24,18 +24,21 @@ CAPABILITY_META = {
     'asr': {'label': '语音识别与转写', 'helper': 'scripts/tako-audio.sh asr', 'endpoint': '/v1/audio/transcriptions'},
     'search': {'label': '实时联网搜索', 'helper': 'scripts/tako-search.sh', 'endpoint': '/v1/search'},
     'systemone': {'label': '结构化决策 System One', 'helper': 'scripts/tako-systemone.sh', 'endpoint': '/v1/systemone'},
+    'router': {'label': '智能路由与模型编排', 'helper': 'scripts/tako-consult.sh (或 /v1/chat/completions)', 'endpoint': '/v1/chat/completions'},
     'chat': {'label': '对话、编码与深度推理', 'helper': 'scripts/tako-consult.sh (或 /v1/chat/completions)', 'endpoint': '/v1/chat/completions'},
 }
 
-CAPABILITY_ORDER = ('image', 'video', 'music', 'tts', 'asr', 'search', 'systemone', 'chat')
+CAPABILITY_ORDER = ('image', 'video', 'music', 'tts', 'asr', 'search', 'systemone', 'router', 'chat')
 
 SENSITIVE_CHANNEL_KEYS = {
     'channels',
     'channel_id',
     'channel_name',
+    'channel_tag',
     'plugin_key',
     'plugin_name',
     'owner_by',
+    'billing_surcharge_rate',
 }
 
 
@@ -283,25 +286,140 @@ def normalize_from_pricing(payload: dict) -> dict:
     }
 
 
-def normalize_from_catalog(payload: dict) -> dict:
+def write_cache_atomic(cpath: Path, payload: dict) -> None:
+    cpath.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix='.' + cpath.name + '.', suffix='.tmp', dir=str(cpath.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(data)
+            handle.flush()
+        os.replace(tmp_path, cpath)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def load_cached_catalog_for_base(base: str):
+    """Best-effort 0-network read of local catalog cache for sibling scripts (tako_video/image/audio/consult)."""
+    if not base:
+        return None
+    cpath = cache_path_for(base.rstrip('/'))
+    if not cpath.is_file():
+        return None
+    try:
+        cached = json.loads(cpath.read_text(encoding='utf-8'))
+        if isinstance(cached, dict) and isinstance(cached.get('models'), list):
+            return cached
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def lookup_cached_model_spec(base: str, model_id: str):
+    """0-network lookup of a single model entry (including media_spec) from XDG cache."""
+    if not model_id:
+        return None
+    cached = load_cached_catalog_for_base(base)
+    if not cached:
+        return None
+    target = model_id.strip().lower()
+    for item in cached.get('models') or []:
+        if isinstance(item, dict) and str(item.get('id') or '').strip().lower() == target:
+            return item
+    return None
+
+
+def lookup_cached_mcp_default(base: str, slot: str, fallback: str) -> str:
+    """0-network lookup of client_presets.mcp.<slot>.default_model from XDG cache."""
+    cached = load_cached_catalog_for_base(base)
+    if cached:
+        presets = cached.get('client_presets')
+        if isinstance(presets, dict):
+            mcp = presets.get('mcp')
+            if isinstance(mcp, dict):
+                slot_cfg = mcp.get(slot)
+                if isinstance(slot_cfg, dict):
+                    default_model = str(slot_cfg.get('default_model') or '').strip()
+                    if default_model:
+                        return default_model
+                elif isinstance(slot_cfg, str) and slot_cfg.strip():
+                    return slot_cfg.strip()
+    return fallback
+
+
+def format_media_spec_summary(media_spec) -> str:
+    if not isinstance(media_spec, dict) or not media_spec:
+        return ''
+    parts = []
+    video = media_spec.get('video')
+    if isinstance(video, dict):
+        if video.get('modes'):
+            parts.append('模式=' + '/'.join(str(x) for x in video['modes']))
+        if video.get('resolutions'):
+            parts.append('分辨率=' + '/'.join(str(x) for x in video['resolutions']))
+        if video.get('aspect_ratios'):
+            parts.append('画幅=' + '/'.join(str(x) for x in video['aspect_ratios']))
+        durs = video.get('durations')
+        if isinstance(durs, dict):
+            if durs.get('values'):
+                parts.append('时长=' + ','.join(str(x) for x in durs['values']) + 's')
+            elif durs.get('min') is not None and durs.get('max') is not None:
+                parts.append(f"时长={durs['min']}..{durs['max']}s")
+        if video.get('max_reference_images'):
+            parts.append(f"参考图<={video['max_reference_images']}")
+    image = media_spec.get('image')
+    if isinstance(image, dict):
+        if image.get('modes'):
+            parts.append('模式=' + '/'.join(str(x) for x in image['modes']))
+        if image.get('resolutions'):
+            parts.append('分辨率=' + '/'.join(str(x) for x in image['resolutions']))
+        if image.get('max_reference_images'):
+            parts.append(f"参考图<={image['max_reference_images']}")
+    music = media_spec.get('music')
+    if isinstance(music, dict) and music.get('modes'):
+        parts.append('音乐模式=' + '/'.join(str(x) for x in music['modes']))
+    tts = media_spec.get('tts')
+    if isinstance(tts, dict):
+        if tts.get('modes'):
+            parts.append('语音模式=' + '/'.join(str(x) for x in tts['modes']))
+        if tts.get('default_voice'):
+            parts.append(f"默认音色={tts['default_voice']}")
+    return ' | '.join(parts)
+
+
+def normalize_from_catalog(payload: dict, source: str = '/api/catalog') -> dict:
     models = []
     for raw in payload.get('models') or []:
         if not isinstance(raw, dict) or not raw.get('id'):
             continue
         clean = strip_sensitive(raw)
         clean['tags'] = split_tags(clean.get('tags'))
+        clean['capability_tags'] = split_tags(clean.get('capability_tags') or clean.get('features'))
         clean['capability'] = clean.get('capability') or classify_capability(
             clean['id'], clean.get('endpoints') or [], clean['tags']
         )
-        clean['price_cny'] = format_price_summary(clean)
+        clean['price_cny'] = clean.get('price_cny') or format_price_summary(clean)
         clean['params'] = schema_hints(clean.get('billing_usage_schema') or {})
+        media_summary = format_media_spec_summary(clean.get('media_spec'))
+        if media_summary:
+            clean['media_spec_summary'] = media_summary
         models.append(clean)
     models.sort(key=lambda m: (int(m.get('created_time') or 0), m['id']), reverse=True)
-    return {
-        'source': '/api/catalog',
+    result = {
+        'source': source,
+        'schema_version': int(payload.get('schema_version') or 1),
         'models': models,
         'group_ratio': payload.get('group_ratio') or {},
     }
+    for top_key in ('capabilities', 'capability_tags', 'tools', 'client_presets'):
+        if payload.get(top_key) is not None:
+            result[top_key] = strip_sensitive(payload.get(top_key))
+    return result
 
 
 def fetch_catalog(base: str, refresh: bool, timeout: float) -> dict:
@@ -331,22 +449,30 @@ def fetch_catalog(base: str, refresh: bool, timeout: float) -> dict:
 
     normalized['fetched_at'] = time.time()
     try:
-        cpath.write_text(json.dumps(normalized, ensure_ascii=False), encoding='utf-8')
+        write_cache_atomic(cpath, normalized)
     except OSError:
         pass
     return normalized
 
 
-def fetch_user_accessible_ids(base: str, key: str, timeout: float) -> set:
-    payload = http_get_json(
-        base + '/v1/models',
-        {'Authorization': 'Bearer ' + key, 'Accept': 'application/json'},
-        timeout,
-    )
+def fetch_mine_catalog_or_ids(base: str, key: str, timeout: float):
+    """Prefer GET /api/catalog/me (includes media & systemone + user discount); fall back to GET /v1/models."""
+    auth_headers = {'Authorization': 'Bearer ' + key, 'Accept': 'application/json', 'User-Agent': 'tako-skill/2.1'}
+    try:
+        me_payload = http_get_json(base + '/api/catalog/me', auth_headers, timeout)
+        if isinstance(me_payload, dict) and me_payload.get('success') and isinstance(me_payload.get('models'), list):
+            mine_catalog = normalize_from_catalog(me_payload, source='/api/catalog/me')
+            mine_ids = {m['id'] for m in mine_catalog['models']}
+            return mine_catalog, mine_ids, True
+    except (urllib.error.HTTPError, urllib.error.URLError, ValueError, OSError) as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403):
+            raise
+
+    payload = http_get_json(base + '/v1/models', auth_headers, timeout)
     items = payload.get('data') if isinstance(payload, dict) else None
     if not isinstance(items, list):
         raise ValueError('unexpected /v1/models response')
-    return {str(m.get('id')).strip() for m in items if isinstance(m, dict) and m.get('id')}
+    return None, {str(m.get('id')).strip() for m in items if isinstance(m, dict) and m.get('id')}, False
 
 
 def filter_models(models: list, capability: str = None, query: str = None, allowed_ids: set = None) -> list:
@@ -364,6 +490,7 @@ def filter_models(models: list, capability: str = None, query: str = None, allow
             or q in (m.get('description') or '').lower()
             or q in (m.get('vendor') or '').lower()
             or any(q in t.lower() for t in (m.get('tags') or []))
+            or any(q in t.lower() for t in (m.get('capability_tags') or []))
         ]
     return out
 
@@ -394,16 +521,32 @@ def cmd_summary(catalog: dict, allowed_ids: set, as_json: bool) -> int:
     for m in models:
         groups.setdefault(m['capability'], []).append(m)
 
+    server_caps = {
+        str(c.get('id') or '').strip(): c
+        for c in (catalog.get('capabilities') or [])
+        if isinstance(c, dict) and c.get('id')
+    }
+    ordered_caps = list(CAPABILITY_ORDER)
+    for dynamic_cap in sorted(set(groups.keys()) | set(server_caps.keys())):
+        if dynamic_cap and dynamic_cap not in ordered_caps:
+            ordered_caps.append(dynamic_cap)
+
     summary = []
-    for cap in CAPABILITY_ORDER:
+    for cap in ordered_caps:
         items = groups.get(cap, [])
-        meta = CAPABILITY_META[cap]
+        if cap == 'router' and not items and cap not in server_caps:
+            continue
+        meta = CAPABILITY_META.get(cap) or {}
+        srv_meta = server_caps.get(cap) or {}
+        label = srv_meta.get('label_zh') or srv_meta.get('label') or meta.get('label') or cap
+        endpoint = srv_meta.get('primary_endpoint') or meta.get('endpoint') or ''
+        helper = meta.get('helper') or (f'POST {endpoint}' if endpoint else '')
         summary.append({
             'capability': cap,
-            'label': meta['label'],
+            'label': label,
             'count': len(items),
-            'helper': meta['helper'],
-            'endpoint': meta['endpoint'],
+            'helper': helper,
+            'endpoint': endpoint,
             'latest_models': [x['id'] for x in items[:5]],
         })
 
@@ -433,10 +576,15 @@ def cmd_list(catalog: dict, args, allowed_ids: set) -> int:
 
     for m in models:
         vendor = f' [{m["vendor"]}]' if m.get('vendor') else ''
-        tags = f' | 标签: {", ".join(m["tags"][:6])}' if m.get('tags') else ''
-        print(f"* {m['id']}{vendor} ({m['capability']}) — {m['price_cny']}{tags}")
+        merged_tags = list(dict.fromkeys((m.get('capability_tags') or []) + (m.get('tags') or [])))
+        tags = f' | 标签: {", ".join(merged_tags[:6])}' if merged_tags else ''
+        eff_win = int(m.get('effective_context_window') or m.get('context_window') or 0)
+        win_str = f' | 窗口: {eff_win // 1000}K' if eff_win >= 1000 else ''
+        print(f"* {m['id']}{vendor} ({m['capability']}) — {m['price_cny']}{win_str}{tags}")
         if m.get('description'):
             print(f"  介绍: {m['description']}")
+        if m.get('media_spec_summary'):
+            print(f"  媒体规格: {m['media_spec_summary']}")
         if m.get('params'):
             print(f"  计费参数: {'; '.join(m['params'])}")
     return 0
@@ -466,6 +614,17 @@ def cmd_info(catalog: dict, model_id: str, as_json: bool) -> int:
         print(f"介绍: {enriched['description']}")
     if enriched.get('tags'):
         print(f"标签: {', '.join(enriched['tags'])}")
+    if enriched.get('capability_tags'):
+        print(f"子能力 Tags: {', '.join(enriched['capability_tags'])}")
+    if enriched.get('input_modalities'):
+        print(f"输入模态: {', '.join(str(x) for x in enriched['input_modalities'])}")
+    eff_win = int(enriched.get('effective_context_window') or enriched.get('context_window') or 0)
+    if eff_win > 0:
+        raw_win = int(enriched.get('context_window') or eff_win)
+        win_note = f"{eff_win} tokens (物理窗口 {raw_win})" if raw_win != eff_win else f"{eff_win} tokens"
+        print(f"有效上下文窗口: {win_note}")
+    if enriched.get('media_spec_summary'):
+        print(f"媒体能力矩阵: {enriched['media_spec_summary']}")
     print(f"参考价: {enriched['price_cny']}")
     if enriched.get('endpoints'):
         print(f"支持端点: {', '.join(enriched['endpoints'])}")
@@ -488,7 +647,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_sum.add_argument('--timeout', type=float, default=15)
 
     p_list = sub.add_parser('list', help='list live models filtered by capability or keyword')
-    p_list.add_argument('--capability', choices=CAPABILITY_ORDER, help='filter by capability')
+    p_list.add_argument(
+        '--capability',
+        help='filter by capability (open registry id, e.g. chat, image, video, music, tts, asr, search, systemone, router)',
+    )
     p_list.add_argument('--query', help='keyword matched against id, vendor, tags, or description')
     p_list.add_argument('--mine', action='store_true', help='intersect with models visible to TAKO_API_KEY')
     p_list.add_argument('--limit', type=int, default=0, help='max models to print')
@@ -514,15 +676,18 @@ def main() -> int:
     key = os.environ.get('TAKO_API_KEY', '').strip()
 
     try:
-        catalog = fetch_catalog(base, args.refresh, args.timeout)
+        catalog = None
         allowed_ids = None
+        used_catalog_me = False
         if getattr(args, 'mine', False):
             if not key:
                 print('TAKO_API_KEY is required when using --mine', file=sys.stderr)
                 return 2
-            allowed_ids = fetch_user_accessible_ids(base, key, args.timeout)
-            if not args.json and getattr(args, 'capability', None) in (None, 'systemone'):
-                print('提示: --mine 基于 /v1/models 过滤；jev-latest / clef 等决策模型通常不出现在 /v1/models 中。', file=sys.stderr)
+            catalog, allowed_ids, used_catalog_me = fetch_mine_catalog_or_ids(base, key, args.timeout)
+            if not used_catalog_me and not args.json and getattr(args, 'capability', None) in (None, 'systemone'):
+                print('提示: 当前网关未启用 /api/catalog/me，--mine 回退基于 /v1/models 过滤；jev-latest / clef 等决策模型通常不出现在 /v1/models 中。', file=sys.stderr)
+        if catalog is None:
+            catalog = fetch_catalog(base, args.refresh, args.timeout)
 
         if args.command == 'summary':
             return cmd_summary(catalog, allowed_ids, args.json)

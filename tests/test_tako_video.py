@@ -508,6 +508,66 @@ class VideoHelperContract(unittest.TestCase):
         self.assertEqual(r_sd25.returncode, 0, r_sd25.stderr)
         self.assertEqual(bodies[-1][1]['duration'], 25)
 
+    def test_cached_catalog_media_spec_drives_defaults_and_validation(self):
+        server, bodies = self.recording_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = f'http://127.0.0.1:{server.server_port}'
+            spec = importlib.util.spec_from_file_location(
+                'tako_catalog',
+                Path(__file__).resolve().parents[1] / 'scripts/tako_catalog.py',
+            )
+            cat_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cat_mod)
+            env = dict(self.make_env(server.server_port), XDG_CACHE_HOME=tmp)
+            os.environ['XDG_CACHE_HOME'] = tmp
+            try:
+                cpath = cat_mod.cache_path_for(base)
+            finally:
+                os.environ.pop('XDG_CACHE_HOME', None)
+
+            cat_mod.write_cache_atomic(cpath, {
+                'source': '/api/catalog',
+                'fetched_at': 9999999999,
+                'client_presets': {'mcp': {'video': {'default_model': 'cinema-x1'}}},
+                'models': [{
+                    'id': 'cinema-x1',
+                    'capability': 'video',
+                    'media_spec': {
+                        'video': {
+                            'modes': ['text_to_video', 'image_to_video', 'first_last_frame', 'multi_reference'],
+                            'requires_first_frame_for_last': True,
+                            'max_reference_images': 2,
+                            'default_duration': 12,
+                            'default_resolution': '1080p',
+                            'resolutions': ['720p', '1080p', '4k'],
+                            'aspect_ratios': ['16:9', '21:9'],
+                            'durations': {'values': [6, 12, 24]},
+                        },
+                    },
+                }],
+            })
+
+            # Uses preset default_model + media_spec default_duration/default_resolution with 0 extra HTTP requests
+            r_ok = self.run_helper(['generate', 'widescreen cinema', '--aspect-ratio', '21:9'], env)
+            self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+            self.assertEqual(bodies[-1][1]['model'], 'cinema-x1')
+            self.assertEqual(bodies[-1][1]['duration'], 12)
+            self.assertEqual(bodies[-1][1]['resolution'], '1080p')
+            self.assertEqual(bodies[-1][1]['aspect_ratio'], '21:9')
+
+            # Enforces discrete durations, requires_first_frame_for_last, and max_reference_images from media_spec
+            r_bad_dur = self.run_helper(['generate', 'bad dur', '--duration', '7'], env)
+            self.assertNotEqual(r_bad_dur.returncode, 0)
+            self.assertIn('[6, 12, 24]', r_bad_dur.stderr)
+
+            r_bad_last = self.run_helper(['generate', 'bad last', '--last-frame', 'https://cdn.example/l.png'], env)
+            self.assertNotEqual(r_bad_last.returncode, 0)
+            self.assertIn('requires --image when --last-frame is provided', r_bad_last.stderr)
+
+            r_bad_edit = self.run_helper(['generate', 'no edit', '--edit-video', 'https://cdn.example/v.mp4'], env)
+            self.assertNotEqual(r_bad_edit.returncode, 0)
+            self.assertIn('does not support --edit-video', r_bad_edit.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

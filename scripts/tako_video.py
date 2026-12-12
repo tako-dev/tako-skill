@@ -19,7 +19,17 @@ CONTENT_PATH = '/v1/videos/{task_id}/content'
 LOCAL_VIDEO_MAX_BYTES = 20 * 1024 * 1024
 SUCCESS_STATES = {'success', 'succeeded', 'done', 'completed', 'finished', 'ok'}
 FAILURE_STATES = {'failure', 'failed', 'error', 'cancelled', 'canceled', 'rejected', 'expired'}
+DEFAULT_VIDEO_MODEL = 'grok-imagine-video-1.5'
 MODEL_ALIASES = {'grok-imagine-video': 'grok-imagine-video-1.5'}
+
+try:
+    from tako_catalog import lookup_cached_mcp_default, lookup_cached_model_spec
+except ImportError:  # pragma: no cover - standalone fallback
+    def lookup_cached_model_spec(base, model_id):
+        return None
+
+    def lookup_cached_mcp_default(base, slot, fallback):
+        return fallback
 
 
 class NoAPIRedirect(urllib.request.HTTPRedirectHandler):
@@ -188,8 +198,33 @@ def is_happywan_model(model):
     return model.strip().lower().startswith('happywan')
 
 
-def resolved_model_options(args):
-    model = MODEL_ALIASES.get(args.model, args.model)
+def lookup_video_media_spec(base, model):
+    entry = lookup_cached_model_spec(base, model)
+    if not isinstance(entry, dict):
+        return None
+    media_spec = entry.get('media_spec')
+    if not isinstance(media_spec, dict):
+        return None
+    video_spec = media_spec.get('video')
+    return video_spec if isinstance(video_spec, dict) else None
+
+
+def resolved_model_options(args, base=None):
+    effective_base = (base or os.environ.get('TAKO_BASE_URL', 'https://tako.shiroha.tech')).rstrip('/')
+    raw_model = args.model or lookup_cached_mcp_default(effective_base, 'video', DEFAULT_VIDEO_MODEL)
+    model = MODEL_ALIASES.get(raw_model, raw_model)
+    video_spec = lookup_video_media_spec(effective_base, model)
+    if video_spec:
+        default_dur = video_spec.get('default_duration')
+        if not isinstance(default_dur, int) or default_dur == 0:
+            default_dur = 8 if is_google_flow_model(model) else 5
+        default_res = str(video_spec.get('default_resolution') or '').strip()
+        if not default_res:
+            default_res = '720p' if (is_google_flow_model(model) or is_seedance_model(model) or is_happywan_model(model)) else '480p'
+        duration = args.duration if args.duration is not None else default_dur
+        resolution = args.resolution if args.resolution is not None else default_res
+        return model, duration, resolution
+
     flow_model = is_google_flow_model(model)
     seedance_or_happywan = is_seedance_model(model) or is_happywan_model(model)
     duration = args.duration if args.duration is not None else (8 if flow_model else 5)
@@ -197,10 +232,36 @@ def resolved_model_options(args):
     return model, duration, resolution
 
 
+def validate_duration_spec(duration, dur_spec, label='--duration'):
+    if not isinstance(dur_spec, dict):
+        return None
+    supports_auto = bool(dur_spec.get('supports_auto_duration'))
+    if duration == -1 and supports_auto:
+        return None
+    values = dur_spec.get('values')
+    if isinstance(values, list) and values:
+        allowed = [int(v) for v in values if isinstance(v, (int, float))]
+        if allowed and duration not in allowed:
+            allowed_str = ', '.join(str(x) for x in allowed)
+            if supports_auto:
+                allowed_str = '-1, ' + allowed_str
+            return f'{label} must be one of [{allowed_str}] seconds'
+        return None
+    min_d = dur_spec.get('min')
+    max_d = dur_spec.get('max')
+    if isinstance(min_d, (int, float)) and isinstance(max_d, (int, float)):
+        if not int(min_d) <= duration <= int(max_d):
+            if supports_auto:
+                return f'{label} must be -1 or between {int(min_d)} and {int(max_d)} seconds'
+            return f'{label} must be between {int(min_d)} and {int(max_d)} seconds'
+    return None
+
+
 def generate(args, base, key):
-    model, duration, resolution = resolved_model_options(args)
-    if model != args.model:
-        print(f'model {args.model!r} is deprecated; submitting as {model!r}', file=sys.stderr)
+    raw_model = args.model or lookup_cached_mcp_default(base, 'video', DEFAULT_VIDEO_MODEL)
+    model, duration, resolution = resolved_model_options(args, base=base)
+    if model != raw_model:
+        print(f'model {raw_model!r} is deprecated; submitting as {model!r}', file=sys.stderr)
     mode = task_mode(args)
     body = {'model': model,
             'duration': duration, 'resolution': resolution}
@@ -279,7 +340,7 @@ def main():
     gen = modes.add_parser('generate', help='submit a video task, poll it and save the MP4')
     gen.add_argument('prompt', nargs='?',
                      help='prompt; optional only when both --image and --last-frame are given')
-    gen.add_argument('--model', default='grok-imagine-video-1.5')
+    gen.add_argument('--model', default=None, help=f'video model (default: {DEFAULT_VIDEO_MODEL} or catalog preset)')
     gen.add_argument('--duration', type=int, default=None)
     gen.add_argument('--resolution', default=None)
     gen.add_argument('--aspect-ratio')
@@ -329,35 +390,70 @@ def main():
         if args.edit_video and args.extend_video:
             parser.error('--edit-video and --extend-video are mutually exclusive')
         mode = task_mode(args)
-        model, duration, _ = resolved_model_options(args)
-        flow_model = is_google_flow_model(model)
-        seedance_model = is_seedance_model(model)
-        happywan_model = is_happywan_model(model)
-        grok_model = model.strip().lower().startswith('grok-imagine-video')
-        if (flow_model or seedance_model or happywan_model) and mode != 'generate':
-            parser.error(f'{model} does not support --{mode}-video')
-        if mode == 'extend':
-            if not 2 <= duration <= 10:
+        base = os.environ.get('TAKO_BASE_URL', 'https://tako.shiroha.tech').rstrip('/')
+        model, duration, resolution = resolved_model_options(args, base=base)
+        video_spec = lookup_video_media_spec(base, model)
+        if video_spec:
+            modes = set(video_spec.get('modes') or [])
+            if mode == 'edit' and modes and 'video_edit' not in modes:
+                parser.error(f'{model} does not support --edit-video')
+            if mode == 'extend' and modes and 'video_extend' not in modes:
+                parser.error(f'{model} does not support --extend-video')
+            if mode == 'generate':
+                if args.last_frame and modes and 'first_last_frame' not in modes:
+                    parser.error(f'{model} does not support --last-frame')
+                if args.last_frame and video_spec.get('requires_first_frame_for_last') and not args.image:
+                    parser.error(f'{model} requires --image when --last-frame is provided')
+                if args.ref_image:
+                    if modes and 'multi_reference' not in modes:
+                        parser.error(f'{model} does not support --ref-image')
+                    max_refs = int(video_spec.get('max_reference_images') or 0)
+                    if max_refs > 0 and len(args.ref_image) > max_refs:
+                        parser.error(f'{model} supports at most {max_refs} --ref-image inputs')
+            dur_err = validate_duration_spec(
+                duration,
+                video_spec.get('extend_durations') if mode == 'extend' else video_spec.get('durations'),
+                label='--extend-video duration' if mode == 'extend' else '--duration',
+            )
+            if dur_err:
+                parser.error(f'{dur_err} for {model}')
+            elif mode == 'extend' and not isinstance(video_spec.get('extend_durations'), dict) and not 2 <= duration <= 10:
                 parser.error('--extend-video continues for 2 to 10 seconds; adjust --duration')
-        elif flow_model:
-            if not 3 <= duration <= 15:
-                parser.error('--duration must be between 3 and 15 seconds for ' + model)
-        elif seedance_model:
-            max_seedance = 30 if '2.5' in model else 15
-            if not 4 <= duration <= max_seedance:
-                parser.error(f'--duration must be between 4 and {max_seedance} seconds for {model}')
-        elif happywan_model:
-            if duration != -1 and not 2 <= duration <= 45:
-                parser.error('--duration must be -1 or between 2 and 45 seconds for ' + model)
-        elif grok_model:
-            if not 1 <= duration <= 15:
-                parser.error('--duration must be between 1 and 15 seconds')
-        elif duration != -1 and duration < 1:
-            parser.error('--duration must be positive (or -1 if supported)')
-        if flow_model and len(args.ref_image) > 5:
-            parser.error(f'{model} supports at most 5 --ref-image inputs')
-        if flow_model and args.last_frame and not args.image:
-            parser.error(f'{model} requires --image when --last-frame is provided')
+            allowed_res = [str(r) for r in (video_spec.get('resolutions') or []) if str(r).strip()]
+            if args.resolution and allowed_res and resolution not in allowed_res:
+                parser.error(f"{model} resolution must be one of {allowed_res}")
+            allowed_ar = [str(a) for a in (video_spec.get('aspect_ratios') or []) if str(a).strip()]
+            if args.aspect_ratio and allowed_ar and args.aspect_ratio not in allowed_ar:
+                parser.error(f"{model} aspect ratio must be one of {allowed_ar}")
+        else:
+            flow_model = is_google_flow_model(model)
+            seedance_model = is_seedance_model(model)
+            happywan_model = is_happywan_model(model)
+            grok_model = model.strip().lower().startswith('grok-imagine-video')
+            if (flow_model or seedance_model or happywan_model) and mode != 'generate':
+                parser.error(f'{model} does not support --{mode}-video')
+            if mode == 'extend':
+                if not 2 <= duration <= 10:
+                    parser.error('--extend-video continues for 2 to 10 seconds; adjust --duration')
+            elif flow_model:
+                if not 3 <= duration <= 15:
+                    parser.error('--duration must be between 3 and 15 seconds for ' + model)
+            elif seedance_model:
+                max_seedance = 30 if '2.5' in model else 15
+                if not 4 <= duration <= max_seedance:
+                    parser.error(f'--duration must be between 4 and {max_seedance} seconds for {model}')
+            elif happywan_model:
+                if duration != -1 and not 2 <= duration <= 45:
+                    parser.error('--duration must be -1 or between 2 and 45 seconds for ' + model)
+            elif grok_model:
+                if not 1 <= duration <= 15:
+                    parser.error('--duration must be between 1 and 15 seconds')
+            elif duration != -1 and duration < 1:
+                parser.error('--duration must be positive (or -1 if supported)')
+            if flow_model and len(args.ref_image) > 5:
+                parser.error(f'{model} supports at most 5 --ref-image inputs')
+            if flow_model and args.last_frame and not args.image:
+                parser.error(f'{model} requires --image when --last-frame is provided')
         if mode != 'generate':
             if args.image or args.last_frame or args.ref_image:
                 parser.error('--image/--last-frame/--ref-image only apply to new generations, '

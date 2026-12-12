@@ -239,6 +239,100 @@ class CatalogHelperContract(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_catalog_me_open_capabilities_media_spec_and_zero_surcharge_leak(self):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == '/api/catalog/me':
+                    if self.headers.get('Authorization') != 'Bearer key-me-99':
+                        self.send_response(401)
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({
+                        'success': True,
+                        'schema_version': 2,
+                        'billing_surcharge_rate': 1.25,
+                        'capabilities': [
+                            {'id': 'video', 'label_zh': '视频生成', 'primary_endpoint': '/v1/videos/generations'},
+                            {'id': '3d', 'label_zh': '3D 资产生成', 'primary_endpoint': '/v1/3d/generations'},
+                        ],
+                        'models': [
+                            {
+                                'id': 'jev-latest',
+                                'capability': 'systemone',
+                                'description': 'System One 决策模型',
+                                'endpoints': ['systemone'],
+                                'channel_tag': 'secret-pool',
+                                'created_time': 1800000100,
+                            },
+                            {
+                                'id': 'mesh-forge-1',
+                                'capability': '3d',
+                                'capability_tags': ['3d.pbr', '3d.image_to_3d'],
+                                'description': '开放能力注册表新增 3D 模型',
+                                'endpoints': ['3d-generation'],
+                                'created_time': 1800000200,
+                            },
+                            {
+                                'id': 'happywan-pro',
+                                'capability': 'video',
+                                'capability_tags': ['video.first_last_frame', 'video.audio_sync'],
+                                'media_spec': {
+                                    'video': {
+                                        'modes': ['text_to_video', 'image_to_video', 'first_last_frame'],
+                                        'resolutions': ['720p', '1080p'],
+                                        'durations': {'values': [5, 10, 15, 30, 45], 'supports_auto_duration': True},
+                                        'max_reference_images': 10,
+                                    }
+                                },
+                                'created_time': 1800000300,
+                            },
+                        ],
+                    }).encode())
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(
+                    os.environ,
+                    TAKO_BASE_URL=f'http://127.0.0.1:{server.server_port}',
+                    TAKO_API_KEY='key-me-99',
+                    XDG_CACHE_HOME=tmp,
+                )
+                r_3d = subprocess.run(
+                    ['python3', str(SCRIPT), 'list', '--mine', '--capability', '3d', '--json'],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(r_3d.returncode, 0, r_3d.stderr)
+                parsed = json.loads(r_3d.stdout)
+                self.assertEqual(parsed['source'], '/api/catalog/me')
+                self.assertEqual([m['id'] for m in parsed['models']], ['mesh-forge-1'])
+                self.assertNotIn('billing_surcharge_rate', r_3d.stdout)
+                self.assertNotIn('secret-pool', r_3d.stdout)
+
+                r_sum = subprocess.run(
+                    ['python3', str(SCRIPT), 'summary', '--mine', '--json'],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(r_sum.returncode, 0, r_sum.stderr)
+                caps = {c['capability']: c for c in json.loads(r_sum.stdout)['capabilities']}
+                self.assertEqual(caps['3d']['count'], 1)
+                self.assertEqual(caps['3d']['label'], '3D 资产生成')
+                self.assertEqual(caps['systemone']['count'], 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
 
 if __name__ == '__main__':
     unittest.main()

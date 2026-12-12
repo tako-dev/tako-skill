@@ -22,6 +22,15 @@ MUSIC_MODES = ('generate', 'cover', 'extend', 'replace', 'split_stems')
 MUSIC_SUCCESS_STATES = {'success', 'succeeded', 'done', 'completed', 'finished', 'ok'}
 MUSIC_FAILURE_STATES = {'failure', 'failed', 'error', 'cancelled', 'canceled', 'rejected', 'expired'}
 
+try:
+    from tako_catalog import lookup_cached_mcp_default, lookup_cached_model_spec
+except ImportError:  # pragma: no cover - standalone fallback
+    def lookup_cached_model_spec(base, model_id):
+        return None
+
+    def lookup_cached_mcp_default(base, slot, fallback):
+        return fallback
+
 AUDIO_MIME_TYPES = {
     '.mp3': 'audio/mpeg',
     '.wav': 'audio/wav',
@@ -89,14 +98,14 @@ def http_error_message(error: urllib.error.HTTPError) -> str:
         return 'request rejected'
 
 
-def resolve_tts_model(explicit_model, voice_sample, instructions) -> str:
+def resolve_tts_model(explicit_model, voice_sample, instructions, base: str = '') -> str:
     if explicit_model is not None:
         return explicit_model
     if voice_sample:
         return 'mimo-v2.5-tts-voiceclone'
     if instructions and instructions.strip():
         return 'mimo-v2.5-tts-instruct'
-    return 'mimo-v2.5-tts'
+    return lookup_cached_mcp_default(base, 'audio', 'mimo-v2.5-tts')
 
 
 def run_tts(args, base: str, key: str) -> int:
@@ -114,7 +123,10 @@ def run_tts(args, base: str, key: str) -> int:
         raise ValueError(f'output already exists: {out_path}; choose a new --out path')
 
     instructions = args.instructions.strip() if args.instructions and args.instructions.strip() else None
-    model = resolve_tts_model(args.model, args.voice_sample, instructions)
+    model = resolve_tts_model(args.model, args.voice_sample, instructions, base=base)
+    tts_spec = (((lookup_cached_model_spec(base, model) or {}).get('media_spec') or {}).get('tts')) or {}
+    default_voice = str(tts_spec.get('default_voice') or '').strip() or '冰糖'
+    resolved_voice = args.voice if args.voice is not None else default_voice
 
     payload = {
         'model': model,
@@ -137,8 +149,8 @@ def run_tts(args, base: str, key: str) -> int:
         payload['voice'] = f'data:{sample_mime};base64,' + base64.b64encode(sample_bytes).decode('ascii')
         meta_voice = '<voice_sample>'
     else:
-        payload['voice'] = args.voice
-        meta_voice = args.voice
+        payload['voice'] = resolved_voice
+        meta_voice = resolved_voice
 
     if instructions:
         payload['instructions'] = instructions
@@ -697,7 +709,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help='TTS model (default: mimo-v2.5-tts; auto-switches to mimo-v2.5-tts-voiceclone with --voice-sample or mimo-v2.5-tts-instruct with --instructions)',
     )
-    tts.add_argument('--voice', default='冰糖', help='preset voice name (default: 冰糖)')
+    tts.add_argument('--voice', default=None, help='preset voice name (default: model media_spec default_voice or 冰糖)')
     tts.add_argument('--instructions', help='emotion, pacing, or tone instructions')
     tts.add_argument('--voice-sample', help='local audio sample file (<= 10485760 bytes) for voice cloning')
     tts.add_argument('--format', choices=('mp3', 'wav', 'opus'), default='mp3', help='output format (default: mp3)')
