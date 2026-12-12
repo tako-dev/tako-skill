@@ -2,7 +2,8 @@
 
 Tako 会持续上线新模型并调整价格。**不要硬背静态文档里的模型名或单价**，也**不要求用户安装 Node 或 Python** —— 任何客户端或助手只需一条纯 HTTP `curl` 调用 `GET $TAKO_BASE_URL/api/catalog`，即可从线上公开目录实时获取：
 
-- 最新全部模型与能力分类（`image` / `video` / `music` / `tts` / `asr` / `search` / `systemone` / `chat`）
+- 最新全部模型与**开放式能力注册表**（`capabilities[]`：`image` / `video` / `music` / `tts` / `asr` / `search` / `systemone` / `router` / `chat` 以及未来任意新能力）与细分 `capability_tags[]`（如 `video.first_last_frame`、`video.audio_sync`、`video.multi_reference`）
+- 结构化多模态输入/输出（`input_modalities` / `output_modalities`）、有效上下文窗口（`effective_context_window` / `context_window`）与细分媒体规格矩阵（`media_spec`：模式/首尾帧约束/时长档位/分辨率/画幅/参考图上限/默认音色）
 - 中文模型简介与能力标签
 - 服务端实时换算的人民币参考价（`¥1 = 3 内部$`）、低于官价模型的官方折扣对比（如 `doubao-seedance-2.0-mini` 官方 4.4 折、`-fast` 5 折、`2.0` 7.5 折）及关键请求参数提示
 - 实时启用的搜索来源列表（`search_providers`，如 `tencent`、`aws`、`deepseek`、`google`、`grok`、`grok_x` 等）
@@ -32,7 +33,9 @@ curl -fsS "$BASE/api/catalog?model=doubao-seedance-2.0&format=text"
 # 5) 获取结构化 JSON（默认不带 format=text 即返回 JSON；也可加 &limit=10）
 curl -fsS "$BASE/api/catalog?capability=image"
 
-# 6) 查询当前 API Key 授权可用的模型 ID（需要 TAKO_API_KEY）
+# 6) 查询当前 API Key 授权可用的完整个人目录（含媒体、System One、个人折扣与客户端预设，需要 TAKO_API_KEY）
+curl -fsS -H "Authorization: Bearer $TAKO_API_KEY" "$BASE/api/catalog/me"
+# 或标准 OpenAI 协议模型列表：
 curl -fsS -H "Authorization: Bearer $TAKO_API_KEY" "$BASE/v1/models"
 ```
 

@@ -10,6 +10,14 @@ from typing import Optional
 import urllib.error
 import urllib.request
 
+DEFAULT_CONSULT_MODEL = 'gpt-6.2-sol'
+
+try:
+    from tako_catalog import lookup_cached_mcp_default
+except ImportError:  # pragma: no cover - standalone fallback
+    def lookup_cached_mcp_default(base, slot, fallback):
+        return fallback
+
 SYSTEM_PROMPT = (
     'You are an independent senior architecture and code consultation advisor. '
     'Challenge implicit assumptions and blind spots, uncover concurrency, state-machine, '
@@ -111,7 +119,7 @@ def assemble_user_message(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('question', help='question, architecture dilemma, or review prompt')
-    parser.add_argument('--model', default='gpt-6.2-sol', help='consultation model (default: gpt-6.2-sol)')
+    parser.add_argument('--model', default=None, help=f'consultation model (default: {DEFAULT_CONSULT_MODEL} or catalog preset)')
     parser.add_argument('--context', help='inline context (code, logs, constraints)')
     parser.add_argument('--context-file', help='path to a UTF-8 file to include as context')
     parser.add_argument('--focus', help='specific review angle or risk area to focus on')
@@ -136,10 +144,11 @@ def main() -> int:
         parser.error(f'output already exists: {out_path}; choose a new --out path')
 
     base = os.environ.get('TAKO_BASE_URL', 'https://tako.shiroha.tech').rstrip('/')
+    resolved_model = args.model or lookup_cached_mcp_default(base, 'consult', DEFAULT_CONSULT_MODEL)
     try:
         user_content = assemble_user_message(args.question, args.context, args.context_file, args.focus)
         payload = {
-            'model': args.model,
+            'model': resolved_model,
             'stream': False,
             'messages': [
                 {'role': 'system', 'content': SYSTEM_PROMPT},
