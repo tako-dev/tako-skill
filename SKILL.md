@@ -72,7 +72,7 @@ Read the relevant reference before constructing the request; load other referenc
 | Generate or edit images | [images](references/images.md) | `POST /v1/images/generations`, `POST /v1/images/edits` | `scripts/tako-image.sh` (Python 3) |
 | Generate, edit, or extend video | [video](references/video.md) | `POST /v1/videos/generations` (`/edits`, `/extensions`) → poll `GET /v1/videos/{id}` → `GET /v1/videos/{id}/content` | `scripts/tako-video.sh` (Python 3) |
 | TTS (`冰糖`), voice clone, ASR, or music (`lyria-3.5`) | [audio](references/audio.md) | `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/flow/music/generations` | `scripts/tako-audio.sh` (Python 3) |
-| Consult a second model for code/architecture critique | [consult](references/consult.md) | `POST /v1/chat/completions` (`gpt-6.2-sol`) | `scripts/tako-consult.sh` (Python 3) |
+| Consult a second model, including visual review of screenshots | [consult](references/consult.md) | `POST /v1/chat/completions` (`gpt-6.2-sol`; images via OpenAI `image_url` content) | `scripts/tako-consult.sh` (Python 3) |
 | Classify, route, score, or judge urgency | [System One](references/systemone.md) | `POST /v1/systemone` (`jev-latest` / `clef`) | `scripts/tako-systemone.sh` (pure bash) |
 
 ## Quick Pure `curl` Recipes (Zero Node / Python Required)
