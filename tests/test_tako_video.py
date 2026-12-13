@@ -642,6 +642,82 @@ class VideoHelperContract(unittest.TestCase):
             self.assertEqual(r_auto.returncode, 0, r_auto.stderr)
             self.assertEqual(bodies[-1][1]['duration'], -1)
 
+            # Live grok spec is a range (no durations array) plus reference_to_video.
+            # A flat durations list must not hide min/max, and --ref-image must be accepted.
+            cat_mod.write_cache_atomic(cpath, {
+                'source': '/api/catalog',
+                'fetched_at': 9999999999,
+                'models': [{
+                    'id': 'grok-imagine-video-1.5',
+                    'capability': 'video',
+                    'media_spec': {
+                        'video': {
+                            'modes': [
+                                'text_to_video', 'image_to_video', 'first_last_frame',
+                                'reference_to_video', 'video_edit', 'video_extend',
+                            ],
+                            'resolutions': ['480p', '720p', '1080p'],
+                            'default_resolution': '480p',
+                            'duration_mode': 'range',
+                            'min_duration': 1,
+                            'max_duration': 15,
+                            'default_duration': 5,
+                            'max_reference_images': 14,
+                            # Stale discrete list must not swallow the live range bounds.
+                            'durations': [5, 10],
+                        },
+                    },
+                }],
+            })
+            r_ref = self.run_helper([
+                'generate', 'hero from @image0',
+                '--model', 'grok-imagine-video-1.5',
+                '--ref-image', 'https://cdn.example/hero.png',
+                '--duration', '8',
+            ], env)
+            self.assertEqual(r_ref.returncode, 0, r_ref.stderr)
+            self.assertEqual(bodies[-1][1]['duration'], 8)
+            self.assertEqual(len(bodies[-1][1]['reference_images']), 1)
+
+            r_over = self.run_helper([
+                'generate', 'too long',
+                '--model', 'grok-imagine-video-1.5',
+                '--duration', '16',
+            ], env)
+            self.assertNotEqual(r_over.returncode, 0)
+            self.assertIn('between 1 and 15', r_over.stderr)
+
+            # Retired nested duration object still validates.
+            cat_mod.write_cache_atomic(cpath, {
+                'source': '/api/catalog',
+                'fetched_at': 9999999999,
+                'models': [{
+                    'id': 'legacy-video',
+                    'capability': 'video',
+                    'media_spec': {
+                        'video': {
+                            'modes': ['text_to_video', 'multi_reference'],
+                            'durations': {'values': [4, 8], 'min': 4, 'max': 8},
+                            'max_reference_images': 3,
+                        },
+                    },
+                }],
+            })
+            r_legacy_ok = self.run_helper([
+                'generate', 'old shape',
+                '--model', 'legacy-video',
+                '--duration', '4',
+                '--ref-image', 'https://cdn.example/old.png',
+            ], env)
+            self.assertEqual(r_legacy_ok.returncode, 0, r_legacy_ok.stderr)
+            r_legacy_bad = self.run_helper([
+                'generate', 'old shape bad',
+                '--model', 'legacy-video',
+                '--duration', '5',
+            ], env)
+            self.assertNotEqual(r_legacy_bad.returncode, 0)
+            self.assertIn('[4, 8]', r_legacy_bad.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

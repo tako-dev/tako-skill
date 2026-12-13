@@ -365,14 +365,23 @@ def format_media_spec_summary(media_spec) -> str:
         if video.get('aspect_ratios'):
             parts.append('画幅=' + '/'.join(str(x) for x in video['aspect_ratios']))
         durs = video.get('durations')
-        auto = '或auto' if video.get('supports_auto_duration') else ''
-        if isinstance(durs, list) and durs:
-            parts.append('时长=' + ','.join(str(x) for x in durs) + 's' + auto)
-        else:
-            min_d = video.get('min_duration')
-            max_d = video.get('max_duration')
-            if min_d and max_d:
-                parts.append(f"时长={min_d}..{max_d}s{auto}")
+        nested = durs if isinstance(durs, dict) else {}
+        values = nested.get('values') if nested else durs
+        auto = '或auto' if video.get('supports_auto_duration') or nested.get('supports_auto_duration') else ''
+        min_d = video.get('min_duration')
+        max_d = video.get('max_duration')
+        if min_d is None and max_d is None and nested:
+            min_d = nested.get('min')
+            max_d = nested.get('max')
+        mode = str(video.get('duration_mode') or '').strip().lower()
+        # Live catalog is range (min_duration/max_duration, no durations array).
+        # Show the range whenever it is the declared mode, even if a stale list is also present.
+        if mode != 'discrete' and min_d and max_d:
+            parts.append(f"时长={min_d}..{max_d}s{auto}")
+        elif isinstance(values, list) and values:
+            parts.append('时长=' + ','.join(str(x) for x in values) + 's' + auto)
+        elif min_d and max_d:
+            parts.append(f"时长={min_d}..{max_d}s{auto}")
         if video.get('max_reference_images'):
             parts.append(f"参考图<={video['max_reference_images']}")
     image = media_spec.get('image')

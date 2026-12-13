@@ -375,6 +375,29 @@ class ImageHelperContract(unittest.TestCase):
                 self.assertNotEqual(run_bad.returncode, 0)
                 self.assertIn('at most --n 4', run_bad.stderr)
                 self.assertEqual(len(received), 1, 'rejected --n must not reach the server')
+
+                # Retired max_outputs still clamps when the live max_count field is absent.
+                cat_mod.write_cache_atomic(cpath, {
+                    'source': '/api/catalog',
+                    'fetched_at': 9999999999,
+                    'models': [{
+                        'id': 'legacy-image',
+                        'capability': 'image',
+                        'media_spec': {
+                            'image': {
+                                'modes': ['text_to_image'],
+                                'max_outputs': 2,
+                            },
+                        },
+                    }],
+                })
+                run_legacy = subprocess.run(
+                    ['python3', str(SCRIPT), 'generate', 'legacy clamp',
+                     '--model', 'legacy-image', '--n', '3'],
+                    env=env, capture_output=True, text=True)
+                self.assertNotEqual(run_legacy.returncode, 0)
+                self.assertIn('at most --n 2', run_legacy.stderr)
+                self.assertEqual(len(received), 1, 'legacy max_outputs must still block the request')
         finally:
             server.shutdown(); server.server_close(); thread.join()
 

@@ -295,6 +295,18 @@ class CatalogHelperContract(unittest.TestCase):
                                 },
                                 'created_time': 1800000300,
                             },
+                            {
+                                'id': 'clip-steps',
+                                'capability': 'video',
+                                'media_spec': {
+                                    'video': {
+                                        'modes': ['text_to_video'],
+                                        'duration_mode': 'discrete',
+                                        'durations': [4, 8],
+                                    }
+                                },
+                                'created_time': 1800000250,
+                            },
                         ],
                     }).encode())
                     return
@@ -332,6 +344,14 @@ class CatalogHelperContract(unittest.TestCase):
                 self.assertEqual(caps['3d']['count'], 1)
                 self.assertEqual(caps['3d']['label'], '3D 资产生成')
                 self.assertEqual(caps['systemone']['count'], 1)
+
+                r_list = subprocess.run(
+                    ['python3', str(SCRIPT), 'list', '--mine', '--capability', 'video'],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(r_list.returncode, 0, r_list.stderr)
+                self.assertIn('时长=2..45s或auto', r_list.stdout)
+                self.assertIn('时长=4,8s', r_list.stdout)
         finally:
             server.shutdown()
             server.server_close()
