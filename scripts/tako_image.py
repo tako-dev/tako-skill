@@ -79,7 +79,15 @@ def build_request(args):
         max_refs = int(img_spec.get('max_reference_images') or 0)
         if max_refs > 0 and len(loaded_images) > max_refs:
             raise ValueError(f'{args.model} supports at most {max_refs} reference images')
-        max_count = int(img_spec.get('max_count') or 0)
+        # Live field is max_count. max_outputs is the retired client name; honor it
+        # only when the live field is absent so older caches still clamp.
+        raw_max = img_spec.get('max_count')
+        if raw_max in (None, ''):
+            raw_max = img_spec.get('max_outputs')
+        try:
+            max_count = int(raw_max or 0)
+        except (TypeError, ValueError):
+            max_count = 0
         if max_count > 0 and args.n > max_count:
             raise ValueError(f'{args.model} supports at most --n {max_count}')
 

@@ -232,30 +232,68 @@ def resolved_model_options(args, base=None):
     return model, duration, resolution
 
 
+def _duration_bounds(spec):
+    """Top-level min_duration/max_duration, with the retired nested object as fallback."""
+    if not isinstance(spec, dict):
+        return None, None
+    min_d = spec.get('min_duration')
+    max_d = spec.get('max_duration')
+    if min_d is None and max_d is None:
+        nested = spec.get('durations')
+        if isinstance(nested, dict):
+            min_d = nested.get('min')
+            max_d = nested.get('max')
+    if isinstance(min_d, (int, float)) and isinstance(max_d, (int, float)) and (min_d or max_d):
+        return int(min_d), int(max_d)
+    return None, None
+
+
+def _discrete_durations(spec):
+    """Flat durations array. The retired {values: [...]} object is still accepted."""
+    if not isinstance(spec, dict):
+        return []
+    values = spec.get('durations')
+    if isinstance(values, dict):
+        values = values.get('values')
+    if not isinstance(values, list):
+        return []
+    return [int(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+
+
 def validate_duration_spec(duration, video_spec, label='--duration'):
-    """Validate duration against the server VideoMediaSpec flat shape:
-    durations is a discrete int array; min_duration/max_duration/supports_auto_duration are top-level."""
+    """Validate duration against the live VideoMediaSpec.
+
+    Live catalog entries are duration_mode=range with top-level min_duration and
+    max_duration (durations omitted). A flat durations array is the discrete form.
+    The retired nested {values, min, max} object is still accepted.
+    """
     if not isinstance(video_spec, dict):
         return None
     supports_auto = bool(video_spec.get('supports_auto_duration'))
-    if duration == -1 and supports_auto:
-        return None
-    values = video_spec.get('durations')
-    if isinstance(values, list) and values:
-        allowed = [int(v) for v in values if isinstance(v, (int, float))]
-        if allowed and duration not in allowed:
-            allowed_str = ', '.join(str(x) for x in allowed)
+    if duration == -1:
+        if supports_auto:
+            return None
+        return f'{label} -1 is only allowed when the model supports auto duration'
+    allowed = _discrete_durations(video_spec)
+    min_d, max_d = _duration_bounds(video_spec)
+    mode = str(video_spec.get('duration_mode') or '').strip().lower()
+    # Live models declare duration_mode=range with top-level bounds and no durations
+    # array. A leftover list must not hide those bounds or reject in-range values.
+    if mode == 'range' and min_d is not None and max_d is not None:
+        if not min_d <= duration <= max_d:
             if supports_auto:
-                allowed_str = '-1, ' + allowed_str
-            return f'{label} must be one of [{allowed_str}] seconds'
+                return f'{label} must be -1 or between {min_d} and {max_d} seconds'
+            return f'{label} must be between {min_d} and {max_d} seconds'
         return None
-    min_d = video_spec.get('min_duration')
-    max_d = video_spec.get('max_duration')
-    if isinstance(min_d, (int, float)) and isinstance(max_d, (int, float)) and (min_d or max_d):
-        if not int(min_d) <= duration <= int(max_d):
-            if supports_auto:
-                return f'{label} must be -1 or between {int(min_d)} and {int(max_d)} seconds'
-            return f'{label} must be between {int(min_d)} and {int(max_d)} seconds'
+    if allowed and duration not in allowed:
+        allowed_str = ', '.join(str(x) for x in allowed)
+        if supports_auto:
+            allowed_str = '-1, ' + allowed_str
+        return f'{label} must be one of [{allowed_str}] seconds'
+    if min_d is not None and max_d is not None and not min_d <= duration <= max_d:
+        if supports_auto:
+            return f'{label} must be -1 or between {min_d} and {max_d} seconds'
+        return f'{label} must be between {min_d} and {max_d} seconds'
     return None
 
 
@@ -407,7 +445,9 @@ def main():
                 if args.last_frame and video_spec.get('requires_first_frame_for_last') and not args.image:
                     parser.error(f'{model} requires --image when --last-frame is provided')
                 if args.ref_image:
-                    if modes and 'reference_to_video' not in modes:
+                    # Live mode name is reference_to_video. multi_reference is the image-mode
+                    # name and an older client alias; accept either so cached specs keep working.
+                    if modes and 'reference_to_video' not in modes and 'multi_reference' not in modes:
                         parser.error(f'{model} does not support --ref-image')
                     max_refs = int(video_spec.get('max_reference_images') or 0)
                     if max_refs > 0 and len(args.ref_image) > max_refs:
@@ -419,8 +459,8 @@ def main():
             )
             if dur_err:
                 parser.error(f'{dur_err} for {model}')
-            elif mode == 'extend' and not video_spec.get('durations') and not video_spec.get('max_duration') \
-                    and not 2 <= duration <= 10:
+            elif mode == 'extend' and _duration_bounds(video_spec) == (None, None) \
+                    and not _discrete_durations(video_spec) and not 2 <= duration <= 10:
                 parser.error('--extend-video continues for 2 to 10 seconds; adjust --duration')
             allowed_res = [str(r) for r in (video_spec.get('resolutions') or []) if str(r).strip()]
             if args.resolution and allowed_res and resolution not in allowed_res:
