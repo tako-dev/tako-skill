@@ -26,7 +26,7 @@ curl -fsS "$TAKO_BASE_URL/api/catalog?model=doubao-seedream-5.5&format=text"
 ```bash
 # 1) 默认模型生图
 ./scripts/tako-image.sh generate "暖色陶瓷马克杯的产品摄影，奶油色背景，清晨侧光，无文字" \
-  --model gpt-image-2.5-sunburst --out response.json --save-image output/mug.png
+  --model gpt-image-2.6-sunburst --out response.json --save-image output/mug.png
 
 # 2) doubao-seedream-5.5 原生 2K 透明底 PNG（无水印、固定 Seed）
 ./scripts/tako-image.sh generate "极简奶油白陶瓷茶壶静物，无文字" \
@@ -44,8 +44,8 @@ curl -fsS "$TAKO_BASE_URL/api/catalog?model=doubao-seedream-5.5&format=text"
 
 ```bash
 ./scripts/tako-image.sh generate "暖色陶瓷马克杯的产品摄影，奶油色背景，清晨侧光，无文字" \
-  --models gpt-image-2.5-sunburst,nano-banana-2.1 --save-image output/mug.png
-# → output/mug-gpt-image-2.5-sunburst.png、output/mug-nano-banana-2.1.png
+  --models gpt-image-2.6-sunburst,nano-banana-2.1 --save-image output/mug.png
+# → output/mug-gpt-image-2.6-sunburst.png、output/mug-nano-banana-2.1.png
 ```
 
 每个模型单独计费、互不影响；汇总 JSON 会列出每个模型的成败与保存路径，失败不自动重试。详见[多模型并行对比](../references/images.md#多模型并行对比)。
@@ -55,7 +55,7 @@ curl -fsS "$TAKO_BASE_URL/api/catalog?model=doubao-seedream-5.5&format=text"
 ```bash
 ./scripts/tako-image.sh edit output/mug.png \
   "只把杯子改成深青绿，保留杯子形状、背景、构图和光线" \
-  --model gpt-image-2.5-sunburst --out edited-response.json --save-image output/teal-mug.png
+  --model gpt-image-2.6-sunburst --out edited-response.json --save-image output/teal-mug.png
 ```
 
 输入文件路径要使用前一步实际保存的文件。Gemini 或 Grok 单图编辑可以更换模型，helper 会选择对应协议。

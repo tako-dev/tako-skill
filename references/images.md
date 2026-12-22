@@ -1,6 +1,6 @@
 # 07 — 图片生成与改图
 
-用同一把 Tako 用户 API Key，可以生成新图片，也可以上传参考图要求修改。第一次使用建议选择默认的 `gpt-image-2.5-sunburst`，先生成一张图片，再试改图；想做风格对比时，可以用 `--models` 一次并行出 2–3 张。图片请求会消耗账户或订阅额度。
+用同一把 Tako 用户 API Key，可以生成新图片，也可以上传参考图要求修改。第一次使用建议选择默认的 `gpt-image-2.6-sunburst`，先生成一张图片，再试改图；想做风格对比时，可以用 `--models` 一次并行出 2–3 张。图片请求会消耗账户或订阅额度。
 
 也可以直接打开 [Tako 游乐场](https://tako.shiroha.tech/playground)，切换到图片页，点击样例填入模型和完整提示词。改图样例会自动载入原图，生图样例会清除先前的参考图；可以继续修改提示词，点击“生成”才发起计费请求。模型不可用时，请选择有相应模型权限的分组。
 
@@ -32,7 +32,9 @@ curl -fsS "$TAKO_BASE_URL/api/catalog?capability=image&format=text"
 | --- | --- | --- | --- |
 | `doubao-seedream-5.5` | `/v1/images/generations` | `/v1/images/edits`，支持可重复 `--image`（最多 10 张参考图） | 支持 `1024x1024` / `1.5K` / `2K`（`2048x2048`）/ `4K`、`--background transparent` 透明底、`--output-format`、`--seed`、`--guidance-scale`、`--no-watermark` |
 | `wan2.6-t2i` | `/v1/images/generations` | 不支持改图（纯文生图） | 支持中英文润色与 `1024x1024`、`1024x1792`、`1792x1024` 高清同步直出 |
-| `gpt-image-2.5-sunburst` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传参考图与可选 `--mask` | `data[].b64_json`，支持 `--quality`、`--background` |
+| `gpt-image-2.6-sunburst` | `/v1/images/generations` | `/v1/images/edits`，multipart 上传参考图与可选 `--mask` | `data[].b64_json`，支持 `--quality`、`--background`（默认推荐） |
+| `gpt-image-2.6-flare` | 同上 | 同上 | 同上 |
+| `gpt-image-2.5-sunburst` | 同上 | 同上 | 同上 |
 | `gpt-image-2` | 同上 | 同上 | 同上，支持透明通道 PNG `--mask` 局部涂抹重绘 |
 | `gpt-image-2.5-flare` | 同上 | 同上 | 同上 |
 | `nano-banana-2.1` | `/v1/images/generations`（或 `/v1/flow/images/generations`） | `/v1/images/edits`，JSON 或 multipart（最多 5 张参考图） | `data[].b64_json`，支持 `--aspect-ratio`、`--upscale 1k\|2k\|4k`、`--thinking low\|medium\|high`、`--n 1..4` |
@@ -175,16 +177,16 @@ cd tako-skill
 
 ```bash
 ./scripts/tako-image.sh generate "白色桌面上的红苹果，简洁摄影，无文字" \
-  --models gpt-image-2.5-sunburst,nano-banana-2.1 --save-image output/apple.png
+  --models gpt-image-2.6-sunburst,nano-banana-2.1 --save-image output/apple.png
 ```
 
 - `--models` 接收 2–4 个模型（逗号分隔，自动去重）；`--model` 与 `--models` 互斥。
 - 每个模型各发一次计费请求，彼此独立；某个模型失败不会影响其他模型的结果，也不会自动重试。
-- 文件名自动带模型标识：上面会得到 `output/apple-gpt-image-2.5-sunburst.png` 与 `output/apple-nano-banana-2.1.png`，不会互相覆盖。
+- 文件名自动带模型标识：上面会得到 `output/apple-gpt-image-2.6-sunburst.png` 与 `output/apple-nano-banana-2.1.png`，不会互相覆盖。
 - 命令结束时输出一份汇总 JSON（`succeeded` / `failed` / `results`），逐项列出模型名、是否成功、保存路径或错误；全部失败时退出码非 0。
-- 只用单个 `--model` 或都不传时，仍是原来的单图行为，默认走 `gpt-image-2.5-sunburst`。
+- 只用单个 `--model` 或都不传时，仍是原来的单图行为，默认走 `gpt-image-2.6-sunburst`。
 
-MCP 的 `tako_generate_image` 同样支持 `models: ["gpt-image-2.5-sunburst", "nano-banana-2.1"]`（上限 4 个）。引导助手时先说清楚会并行出几张图，避免无谓消耗额度。
+MCP 的 `tako_generate_image` 同样支持 `models: ["gpt-image-2.6-sunburst", "nano-banana-2.1"]`（上限 4 个）。引导助手时先说清楚会并行出几张图，避免无谓消耗额度。
 
 ## 直接调用：生成图片
 
@@ -193,7 +195,7 @@ curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/images/generations" 
   -H "Authorization: Bearer $TAKO_API_KEY" \
   -H "Content-Type: application/json" \
   --output response.json \
-  -d '{"model":"gpt-image-2.5-sunburst","prompt":"白色桌面上的红苹果，无文字","n":1,"response_format":"b64_json"}'
+  -d '{"model":"gpt-image-2.6-sunburst","prompt":"白色桌面上的红苹果，无文字","n":1,"response_format":"b64_json"}'
 ```
 
 成功响应示意：
@@ -228,7 +230,7 @@ PY
 curl --fail-with-body -sS --max-time 240 "$TAKO_BASE_URL/v1/images/edits" \
   -H "Authorization: Bearer $TAKO_API_KEY" \
   --output edited-response.json \
-  -F "model=gpt-image-2.5-sunburst" \
+  -F "model=gpt-image-2.6-sunburst" \
   -F "prompt=只把红苹果改成绿色，保持其他内容不变" \
   -F "n=1" \
   -F "response_format=b64_json" \
