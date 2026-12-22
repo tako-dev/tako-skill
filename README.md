@@ -27,7 +27,7 @@
 | 能力 | 典型模型与接口 | Pure `curl` 入口 | 脚本 / 指南 |
 | --- | --- | --- | --- |
 | 🔎 动态目录 & 模型广场 | `GET /api/catalog?format=text` + `GET /v1/models` | 直接 `curl -fsS` 查能力、搜索或查单模型详情，附带模型广场直达链接 | [`tako-catalog.sh`](scripts/tako-catalog.sh) · [目录与模型广场](references/catalog.md) |
-| 🎨 生图与改图 | `doubao-seedream-5.5`、`wan2.6-t2i`、`gpt-image-2`、`nano-banana-2.1` | `POST /v1/images/generations` & `POST /v1/images/edits`（多图参考、透明底、PNG Mask） | [`tako-image.sh`](scripts/tako-image.sh) · [图片指南](references/images.md) |
+| 🎨 生图与改图 | `gpt-image-2.6-sunburst`、`gpt-image-2.6-flare`、`doubao-seedream-5.5`、`wan2.6-t2i`、`nano-banana-2.1` | `POST /v1/images/generations` & `POST /v1/images/edits`（多图参考、透明底、PNG Mask） | [`tako-image.sh`](scripts/tako-image.sh) · [图片指南](references/images.md) |
 | 🎬 视频生成与编辑 | `doubao-seedance-2.0` 系、`happywan(-prime)`、`grok-imagine-video-1.5`、`omni-1.2-flash` | `POST /v1/videos/generations` (`/edits`, `/extensions`) + 轮询下载 MP4 | [`tako-video.sh`](scripts/tako-video.sh) · [视频指南](references/video.md) |
 | 🎙️ 冰糖语音、克隆与音乐 | `mimo-v2.5-tts`（默认「冰糖」）、`-instruct`、`-voiceclone`、`speech_asr`、`lyria-3.5` | `POST /v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/flow/music/generations` | [`tako-audio.sh`](scripts/tako-audio.sh) · [语音与音乐指南](references/audio.md) |
 | 🌐 实时联网溯源 | `POST /v1/search`（`groq` / `grok` / `grok_x`） | `POST /v1/search` 返回结构化摘要与可引用 `results[].url` | [`tako-search.sh`](scripts/tako-search.sh) · [搜索指南](references/search.md) |

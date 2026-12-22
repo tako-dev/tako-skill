@@ -96,7 +96,7 @@ curl -fsS "$TAKO_BASE_URL/v1/systemone" \
 curl -fsS -H "Authorization: Bearer $TAKO_API_KEY" "$TAKO_BASE_URL/api/usage/token/"
 ```
 
-### 2) Images (`doubao-seedream-5.5`, `wan2.6-t2i`, `gpt-image-2`, `nano-banana-2.1`)
+### 2) Images (`gpt-image-2.6-sunburst`, `gpt-image-2.6-flare`, `doubao-seedream-5.5`, `wan2.6-t2i`, `nano-banana-2.1`)
 - Check live image models & per-resolution CNY prices first: `curl -fsS "$TAKO_BASE_URL/api/catalog?capability=image&format=text"` (or open `$TAKO_BASE_URL/pricing?caps=image`).
 - Capabilities supported across live models: text-to-image, multi-reference editing (`images[]` URLs/data-URIs or repeatable `-F image=@...`, up to 10 refs on `doubao-seedream-5.5`), `--size 1.5K/2K/4K`, `background=transparent|opaque|auto`, `output_format=png|jpeg`, transparent-alpha PNG `mask` inpainting, `watermark`, `seed`, `guidance_scale`.
 - Pure `curl`:

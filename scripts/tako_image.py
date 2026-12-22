@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-DEFAULT_MODEL = 'gpt-image-2.5-sunburst'
+DEFAULT_MODEL = 'gpt-image-2.6-sunburst'
 MAX_PARALLEL_MODELS = 4
 ALLOWED_IMAGE_MIMES = ('image/png', 'image/jpeg', 'image/webp')
 
