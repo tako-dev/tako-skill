@@ -499,7 +499,7 @@ def main():
             seedance_model = is_seedance_model(model)
             happywan_model = is_happywan_model(model)
             grok_model = model.strip().lower().startswith('grok-imagine-video')
-            if (flow_model or seedance_model or happywan_model) and mode != 'generate':
+            if (flow_model or seedance_model or happywan_model or is_kling_45_model(model) or is_pixverse_v7_model(model)) and mode != 'generate':
                 parser.error(f'{model} does not support --{mode}-video')
             if mode == 'extend':
                 max_ext = 30 if is_muse_video_model(model) else 10
@@ -513,6 +513,8 @@ def main():
                 max_seedance = 30 if ('2.5' in model or '2.6' in model) else 15
                 allow_auto = '2.6' in model
                 if not ((allow_auto and duration == -1) or (4 <= duration <= max_seedance)):
+                    if allow_auto:
+                        parser.error(f'--duration must be -1 or between 4 and {max_seedance} seconds for {model}')
                     parser.error(f'--duration must be between 4 and {max_seedance} seconds for {model}')
             elif is_kling_45_model(model):
                 if not 3 <= duration <= 45:
