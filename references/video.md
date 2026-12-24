@@ -24,6 +24,10 @@ curl -fsS "$TAKO_BASE_URL/api/catalog?capability=video&format=text"
 | `doubao-seedance-2.0-mini` | 支持 | 支持（首帧） | 支持 | 支持 | 不支持 | 不支持 | `480p`、`720p`（默认） | 4–15 秒（默认 5 秒） |
 | `happywan` | 支持（音画同步） | 支持（首帧） | 支持 | 支持 | 不支持 | 不支持 | `480p`、`720p`（默认）、`1080p` | 2–45 秒或 `-1` 智能时长 |
 | `happywan-prime` | 支持（音画同步） | 支持（首帧） | 支持 | 支持 | 不支持 | 不支持 | `480p`、`720p`（默认）、`1080p` | 2–45 秒或 `-1` 智能时长 |
+| `kling-4.5-preview` | 支持（音画同步） | 支持（首帧） | 支持 | 支持（最多 7 张） | 不支持 | 不支持 | `480p`（Draft）、`1080p`（默认） | 3–45 秒（默认 5 秒） |
+| `muse-video-2`（Meta） | 支持（音画同步） | 支持（首帧） | 不支持 | 支持（最多 14 张） | 支持 | 支持 | `720p` | 4–30 秒（默认 5 秒） |
+| `pixverse-v7` | 支持（可选音画） | 支持（首帧） | 不支持 | 支持（最多 7 张） | 不支持 | 不支持 | `480p`、`720p`（默认）、`1080p`、`2k` | 3–60 秒（默认 5 秒） |
+| `doubao-seedance-2.6` / `2.6-flash` | 支持（音画同步） | 支持（首帧） | 支持 | 支持（最多 10 张） | 不支持 | 不支持 | `720p`（默认）、`1080p`、`4k`（标准版） | 4–30 秒或 `-1` 智能时长 |
 
 helper 默认使用 `grok-imagine-video-1.5`（画质与物理连贯性好，支持 `1080p`、编辑与续写），也支持通过 `--model` 切换 `doubao-seedance-2.0` / `-fast` / `-mini`、`happywan` / `-prime`、`omni-1.2-flash` 及今后上线的任意新视频模型（`--watermark` / `--no-watermark` 可控制水印，`--extra-json` 可透传任意模型专属参数），统一走 `/v1/videos/generations` + `/v1/videos/{id}` + `/v1/videos/{id}/content`。
 

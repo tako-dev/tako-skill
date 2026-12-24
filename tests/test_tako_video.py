@@ -1,3 +1,4 @@
+import types
 import base64
 import importlib.util
 import json
@@ -721,3 +722,22 @@ class VideoHelperContract(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestFrontierVideoModels(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('tako_video_mod', SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.mod = mod
+
+    def test_default_resolutions_for_fal_video_models(self):
+        ns = types.SimpleNamespace(model='kling-4.5-preview', duration=None, resolution=None)
+        model, dur, res = self.mod.resolved_model_options(ns, base='http://127.0.0.1:9')
+        self.assertEqual((model, dur, res), ('kling-4.5-preview', 5, '1080p'))
+
+        for slug in ('muse-video-2', 'pixverse-v7', 'doubao-seedance-2.6', 'doubao-seedance-2.6-flash'):
+            ns2 = types.SimpleNamespace(model=slug, duration=None, resolution=None)
+            m2, d2, r2 = self.mod.resolved_model_options(ns2, base='http://127.0.0.1:9')
+            self.assertEqual((m2, d2, r2), (slug, 5, '720p'))
