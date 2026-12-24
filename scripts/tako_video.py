@@ -198,6 +198,18 @@ def is_happywan_model(model):
     return model.strip().lower().startswith('happywan')
 
 
+def is_kling_45_model(model):
+    return model.strip().lower().startswith('kling-4.5')
+
+
+def is_muse_video_model(model):
+    return model.strip().lower().startswith('muse-video')
+
+
+def is_pixverse_v7_model(model):
+    return model.strip().lower().startswith('pixverse-v7')
+
+
 def lookup_video_media_spec(base, model):
     entry = lookup_cached_model_spec(base, model)
     if not isinstance(entry, dict):
@@ -226,9 +238,23 @@ def resolved_model_options(args, base=None):
         return model, duration, resolution
 
     flow_model = is_google_flow_model(model)
-    seedance_or_happywan = is_seedance_model(model) or is_happywan_model(model)
+    kling45_model = is_kling_45_model(model)
+    hd_default_model = (
+        flow_model
+        or is_seedance_model(model)
+        or is_happywan_model(model)
+        or is_muse_video_model(model)
+        or is_pixverse_v7_model(model)
+    )
     duration = args.duration if args.duration is not None else (8 if flow_model else 5)
-    resolution = args.resolution if args.resolution is not None else ('720p' if (flow_model or seedance_or_happywan) else '480p')
+    if args.resolution is not None:
+        resolution = args.resolution
+    elif kling45_model:
+        resolution = '1080p'
+    elif hd_default_model:
+        resolution = '720p'
+    else:
+        resolution = '480p'
     return model, duration, resolution
 
 
@@ -473,18 +499,32 @@ def main():
             seedance_model = is_seedance_model(model)
             happywan_model = is_happywan_model(model)
             grok_model = model.strip().lower().startswith('grok-imagine-video')
-            if (flow_model or seedance_model or happywan_model) and mode != 'generate':
+            if (flow_model or seedance_model or happywan_model or is_kling_45_model(model) or is_pixverse_v7_model(model)) and mode != 'generate':
                 parser.error(f'{model} does not support --{mode}-video')
             if mode == 'extend':
-                if not 2 <= duration <= 10:
-                    parser.error('--extend-video continues for 2 to 10 seconds; adjust --duration')
+                max_ext = 30 if is_muse_video_model(model) else 10
+                min_ext = 4 if is_muse_video_model(model) else 2
+                if not min_ext <= duration <= max_ext:
+                    parser.error(f'--extend-video continues for {min_ext} to {max_ext} seconds; adjust --duration')
             elif flow_model:
                 if not 3 <= duration <= 15:
                     parser.error('--duration must be between 3 and 15 seconds for ' + model)
             elif seedance_model:
-                max_seedance = 30 if '2.5' in model else 15
-                if not 4 <= duration <= max_seedance:
+                max_seedance = 30 if ('2.5' in model or '2.6' in model) else 15
+                allow_auto = '2.6' in model
+                if not ((allow_auto and duration == -1) or (4 <= duration <= max_seedance)):
+                    if allow_auto:
+                        parser.error(f'--duration must be -1 or between 4 and {max_seedance} seconds for {model}')
                     parser.error(f'--duration must be between 4 and {max_seedance} seconds for {model}')
+            elif is_kling_45_model(model):
+                if not 3 <= duration <= 45:
+                    parser.error(f'--duration must be between 3 and 45 seconds for {model}')
+            elif is_muse_video_model(model):
+                if not 4 <= duration <= 30:
+                    parser.error(f'--duration must be between 4 and 30 seconds for {model}')
+            elif is_pixverse_v7_model(model):
+                if not 3 <= duration <= 60:
+                    parser.error(f'--duration must be between 3 and 60 seconds for {model}')
             elif happywan_model:
                 if duration != -1 and not 2 <= duration <= 45:
                     parser.error('--duration must be -1 or between 2 and 45 seconds for ' + model)

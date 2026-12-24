@@ -1,9 +1,11 @@
+import types
 import base64
 import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -717,6 +719,82 @@ class VideoHelperContract(unittest.TestCase):
             ], env)
             self.assertNotEqual(r_legacy_bad.returncode, 0)
             self.assertIn('[4, 8]', r_legacy_bad.stderr)
+
+
+class TestFrontierVideoModels(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('tako_video_mod', SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.mod = mod
+
+    def run_cli(self, args):
+        env = dict(os.environ)
+        env['TAKO_API_KEY'] = 'sk-test'
+        env['TAKO_BASE_URL'] = 'http://127.0.0.1:9'
+        env['TAKO_VIDEO_CATALOG_CACHE'] = '/tmp/nonexistent-tako-catalog-cache.json'
+        return subprocess.run(
+            [sys.executable, str(SCRIPT)] + args,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_default_resolutions_for_fal_video_models(self):
+        ns = types.SimpleNamespace(model='kling-4.5-preview', duration=None, resolution=None)
+        model, dur, res = self.mod.resolved_model_options(ns, base='http://127.0.0.1:9')
+        self.assertEqual((model, dur, res), ('kling-4.5-preview', 5, '1080p'))
+
+        for slug in ('muse-video-2', 'pixverse-v7', 'doubao-seedance-2.6', 'doubao-seedance-2.6-flash'):
+            ns2 = types.SimpleNamespace(model=slug, duration=None, resolution=None)
+            m2, d2, r2 = self.mod.resolved_model_options(ns2, base='http://127.0.0.1:9')
+            self.assertEqual((m2, d2, r2), (slug, 5, '720p'))
+
+    def test_fallback_rejects_edit_and_extend_for_kling45_and_pixverse_v7(self):
+        for slug in ('kling-4.5-preview', 'pixverse-v7'):
+            for flag in ('--edit-video', '--extend-video'):
+                r = self.run_cli([
+                    'generate', 'change lighting',
+                    '--model', slug,
+                    flag, 'video_123',
+                ])
+                self.assertNotEqual(r.returncode, 0, f'{slug} {flag} should fail')
+                self.assertIn('does not support', r.stderr)
+
+    def test_fallback_duration_bounds_and_seedance_26_auto_hint(self):
+        r_sd = self.run_cli([
+            'generate', 'test',
+            '--model', 'doubao-seedance-2.6',
+            '--duration', '31',
+        ])
+        self.assertNotEqual(r_sd.returncode, 0)
+        self.assertIn('-1 or between 4 and 30', r_sd.stderr)
+
+        r_kling = self.run_cli([
+            'generate', 'test',
+            '--model', 'kling-4.5-preview',
+            '--duration', '46',
+        ])
+        self.assertNotEqual(r_kling.returncode, 0)
+        self.assertIn('between 3 and 45', r_kling.stderr)
+
+        r_pix = self.run_cli([
+            'generate', 'test',
+            '--model', 'pixverse-v7',
+            '--duration', '61',
+        ])
+        self.assertNotEqual(r_pix.returncode, 0)
+        self.assertIn('between 3 and 60', r_pix.stderr)
+
+        r_muse = self.run_cli([
+            'generate', 'test',
+            '--model', 'muse-video-2',
+            '--duration', '31',
+        ])
+        self.assertNotEqual(r_muse.returncode, 0)
+        self.assertIn('between 4 and 30', r_muse.stderr)
 
 
 if __name__ == '__main__':

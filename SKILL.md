@@ -116,7 +116,7 @@ curl -fsS "$TAKO_BASE_URL/v1/images/edits" \
 ```
 (When Python 3 is installed, optional `./scripts/tako-image.sh` automatically decodes `b64_json` or downloads image URLs safely and supports `--models a,b` parallel comparison.)
 
-### 3) Video (`doubao-seedance-2.0`, `happywan`, `grok-imagine-video-1.5`, `omni-1.2-flash`)
+### 3) Video (`kling-4.5-preview`, `muse-video-2`, `pixverse-v7`, `doubao-seedance-2.6`, `doubao-seedance-2.0`, `happywan`, `grok-imagine-video-1.5`, `omni-1.2-flash`)
 - Check live video models & per-second CNY prices first: `curl -fsS "$TAKO_BASE_URL/api/catalog?capability=video&format=text"` (or open `$TAKO_BASE_URL/pricing?caps=video`).
 - Capabilities: text-to-video, image-to-video (`image`), first/last-frame interpolation (`image` + `last_frame`, prompt optional), character consistency (`reference_images` / `reference_image_urls`, cite `@image0` `@image1`), MP4 editing (`POST /v1/videos/edits` or `mode="edit"`), MP4 extension (`POST /v1/videos/extensions`, 2–10s), audio-video sync (`happywan*`, `doubao-seedance-2.0*`, `omni-1.2-flash`).
 - Pure `curl` submit → poll → download workflow:
